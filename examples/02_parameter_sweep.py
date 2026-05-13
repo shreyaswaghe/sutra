@@ -35,6 +35,15 @@ def residuals(Re: float, n: int = 60) -> np.ndarray:
 def run_sweep(cat_path: Path) -> None:
     cat = Catalogue.open(cat_path, name="Flat-plate study")
 
+    # Establish the catalogue-scoped vocabulary up front. Any other sweep added
+    # later in this catalogue can reuse these names and share rows.
+    cat.declare_observables([
+        Observable("setup.cell_count",   dtype="scalar",   unit="cells", stage="setup"),
+        Observable("result.Cd",          dtype="scalar",   unit="-"),
+        Observable("result.Cl",          dtype="scalar",   unit="-"),
+        Observable("result.convergence", dtype="array_1d", unit="residual"),
+    ])
+
     sweep = cat.create_sweep(
         name="Re_AoA",
         description="Flat-plate aerodynamics over Reynolds number × angle of attack.",
@@ -43,11 +52,12 @@ def run_sweep(cat_path: Path) -> None:
             "aoa": [0, 5, 10],
         },
         observables=[
-            Observable("setup.cell_count",   dtype="scalar",   unit="cells", stage="setup"),
-            Observable("result.Cd",          dtype="scalar",   unit="-"),
-            Observable("result.Cl",          dtype="scalar",   unit="-"),
-            Observable("result.Cl_Cd",       dtype="scalar",   unit="-"),
-            Observable("result.convergence", dtype="array_1d", unit="residual"),
+            "setup.cell_count",
+            "result.Cd",
+            "result.Cl",
+            "result.convergence",
+            # result.Cl_Cd is sweep-local — derived metric specific to this sweep
+            Observable("result.Cl_Cd", dtype="scalar", unit="-"),
         ],
     )
 
