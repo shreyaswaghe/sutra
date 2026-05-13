@@ -1,16 +1,28 @@
 """
 Sutra demo — populates a catalogue with example sweeps and starts the web UI.
 
+Demonstrates the full Phase 0 + Phase 1 surface:
+
+  • cat.declare_observables(...)  — catalogue-scoped vocabulary shared across sweeps
+  • create_sweep(observables=[name, ...])  — reference shared obs by name; mix
+    with Observable() objects for sweep-local additions
+  • cat.create_study(...)  — group sweeps that belong to one campaign; roll up
+    aggregate_stats across their member runs
+
 Six sweep patterns are demonstrated:
 
   1. Re_AoA_sweep      — synchronous runs, scalars + 1D/2D array observables.
   2. grid_convergence  — grid refinement study.
   3. extractor_demo    — batch pattern: plan() / external execution / harvest().
-  4. flow_visualisation— image observable: matplotlib pressure-contour PNG per run.
+  4. flow_visualisation— image observable (single contour) + image_set (labelled
+                         y-slice stack) per run.
   5. capture_output    — SDK capture_output=True: stdout/stderr captured as resources.
   6. cli_wrapper       — sutra run wraps an external script with no SDK changes;
                          stdout/stderr captured, params file fingerprinted.
                          Run `sutra rerun <catalogue> <run_id>` to replay any run.
+
+Sweeps 1-4 are grouped into a "Flat-plate aerodynamics" study; 5-6 into a
+"1-D heat equation" study.
 
 Usage:
     uv run python demo.py              # populate + start server
@@ -124,6 +136,19 @@ def populate(catalogue_path: Path) -> None:
     print(f"Populating catalogue at {catalogue_path}")
     cat = Catalogue.open(catalogue_path, name="Flat-plate demo")
 
+    # ── Catalogue vocabulary ──────────────────────────────────────────────
+    # Observables shared across multiple sweeps are declared once at catalogue
+    # scope. Each sweep that needs them just references the name; the rows are
+    # canonical (one observable_id) across all consuming sweeps.
+    cat.declare_observables([
+        Observable("setup.cell_count",       dtype="scalar",   unit="cells",    stage="setup"),
+        Observable("result.drag_coeff",      dtype="scalar",   unit="-"),
+        Observable("result.lift_coeff",      dtype="scalar",   unit="-"),
+        Observable("result.convergence",     dtype="array_1d", unit="residual"),
+        Observable("result.max_value",       dtype="scalar",   unit="K"),
+        Observable("result.final_residual",  dtype="scalar",   unit="-"),
+    ])
+
     # ── Sweep 1: Reynolds × angle-of-attack ───────────────────────────────
     print("  Creating sweep 1: Re × AoA study…")
     sweep1 = cat.create_sweep(
@@ -134,13 +159,17 @@ def populate(catalogue_path: Path) -> None:
             "aoa": [0, 2, 5, 8, 12, 16],
         },
         observables=[
-            Observable("setup.mesh_quality",   dtype="scalar",   unit="-",        stage="setup"),
-            Observable("setup.cell_count",      dtype="scalar",   unit="cells",    stage="setup"),
-            Observable("result.drag_coeff",     dtype="scalar",   unit="-",        stage="result"),
-            Observable("result.lift_coeff",     dtype="scalar",   unit="-",        stage="result"),
-            Observable("result.lift_drag_ratio",dtype="scalar",   unit="-",        stage="result"),
-            Observable("result.convergence",    dtype="array_1d", unit="residual", stage="result"),
-            Observable("result.surface_Cp",     dtype="array_2d", unit="Pa",       stage="result"),
+            # Shared (catalogue-scoped, referenced by name) — these become one
+            # canonical observable row across sweep 1, 2, 3, 4.
+            "setup.cell_count",
+            "result.drag_coeff",
+            "result.lift_coeff",
+            "result.convergence",
+            # Sweep-local (passed as Observable objects) — only this sweep
+            # records them.
+            Observable("setup.mesh_quality",     dtype="scalar",   unit="-",  stage="setup"),
+            Observable("result.lift_drag_ratio", dtype="scalar",   unit="-"),
+            Observable("result.surface_Cp",      dtype="array_2d", unit="Pa"),
         ],
     )
 
@@ -178,10 +207,10 @@ def populate(catalogue_path: Path) -> None:
             "refinement_level": [1, 2, 3, 4, 5],
         },
         observables=[
-            Observable("setup.cell_count",  dtype="scalar", unit="cells"),
-            Observable("result.drag_coeff", dtype="scalar", unit="-"),
-            Observable("result.lift_coeff", dtype="scalar", unit="-"),
-            Observable("result.convergence", dtype="array_1d", unit="residual"),
+            "setup.cell_count",
+            "result.drag_coeff",
+            "result.lift_coeff",
+            "result.convergence",
         ],
     )
 
@@ -211,9 +240,9 @@ def populate(catalogue_path: Path) -> None:
             "aoa": [0, 5, 10],
         },
         observables=[
-            Observable("result.drag_coeff",  dtype="scalar",   unit="-",        stage="result"),
-            Observable("result.lift_coeff",  dtype="scalar",   unit="-",        stage="result"),
-            Observable("result.convergence", dtype="array_1d", unit="residual", stage="result"),
+            "result.drag_coeff",
+            "result.lift_coeff",
+            "result.convergence",
         ],
     )
 
@@ -261,18 +290,20 @@ def populate(catalogue_path: Path) -> None:
     sweep4 = cat.create_sweep(
         name="flow_visualisation",
         description=(
-            "Demonstrates image observables: each run records a matplotlib-rendered "
-            "pressure-contour PNG alongside conventional scalar and array observables."
+            "Demonstrates visual observables: each run records a pressure-contour "
+            "PNG (image), a labelled stack of y-slice contours (image_set), and "
+            "the usual scalars alongside."
         ),
         parameters={
             "Re":  [1e4, 1e5, 1e6],
             "aoa": [0, 5, 10, 15],
         },
         observables=[
-            Observable("result.drag_coeff",       dtype="scalar",   unit="-"),
-            Observable("result.lift_coeff",       dtype="scalar",   unit="-"),
-            Observable("result.convergence",      dtype="array_1d", unit="residual"),
-            Observable("result.pressure_contour", dtype="image",    unit=None),
+            "result.drag_coeff",
+            "result.lift_coeff",
+            "result.convergence",
+            Observable("result.pressure_contour", dtype="image"),
+            Observable("result.y_slices",         dtype="image_set"),
         ],
     )
 
@@ -280,24 +311,34 @@ def populate(catalogue_path: Path) -> None:
     vis_solver_dir = vis_tmp / "solver_out"
     vis_solver_dir.mkdir()
 
+    def _render_contour(Cp_field: np.ndarray, title: str) -> bytes:
+        fig, ax = plt.subplots(figsize=(4, 2.5), dpi=90)
+        im = ax.imshow(Cp_field, origin="lower", aspect="auto", cmap="RdBu_r",
+                       vmin=-0.4, vmax=0.4)
+        fig.colorbar(im, ax=ax, shrink=0.8, label="Cp")
+        ax.set_title(title, fontsize=9)
+        ax.set_xlabel("x/c", fontsize=8)
+        ax.set_ylabel("y/c", fontsize=8)
+        ax.tick_params(labelsize=7)
+        fig.tight_layout()
+        buf = _io.BytesIO()
+        fig.savefig(buf, format="png")
+        plt.close(fig)
+        return buf.getvalue()
+
     for Re in [1e4, 1e5, 1e6]:
         for aoa in [0, 5, 10, 15]:
             Cp = fake_surface_pressure(Re, aoa)
+            pressure_png = _render_contour(Cp, f"Re={Re:.0e}  AoA={aoa}°")
 
-            # Render pressure contour to PNG bytes using matplotlib
-            fig, ax = plt.subplots(figsize=(4, 2.5), dpi=90)
-            im = ax.imshow(Cp, origin="lower", aspect="auto", cmap="RdBu_r",
-                           vmin=-0.4, vmax=0.4)
-            fig.colorbar(im, ax=ax, shrink=0.8, label="Cp")
-            ax.set_title(f"Re={Re:.0e}  AoA={aoa}°", fontsize=9)
-            ax.set_xlabel("x/c", fontsize=8)
-            ax.set_ylabel("y/c", fontsize=8)
-            ax.tick_params(labelsize=7)
-            fig.tight_layout()
-            buf = _io.BytesIO()
-            fig.savefig(buf, format="png")
-            plt.close(fig)
-            pressure_png = buf.getvalue()
+            # image_set: y-slice stack — same field viewed at 4 chord positions.
+            # Each frame is labelled; the UI can render a scrubber to step through.
+            y_slice_frames = [
+                (_render_contour(Cp * (0.6 + 0.1 * i),
+                                 f"Re={Re:.0e}  AoA={aoa}°  y/c={0.2*i:.1f}"),
+                 f"y/c={0.2 * i:.1f}")
+                for i in range(5)
+            ]
 
             out_file = fake_solver_output(Re, aoa, vis_solver_dir)
             with sweep4.run(Re=Re, aoa=aoa) as run:
@@ -307,6 +348,7 @@ def populate(catalogue_path: Path) -> None:
                 run.record("result.lift_coeff",       flat_plate_lift(Re, aoa))
                 run.record("result.convergence",      fake_convergence(Re))
                 run.record("result.pressure_contour", pressure_png)
+                run.record("result.y_slices",         y_slice_frames)
 
     shutil.rmtree(vis_tmp)
     print(f"    → {3 * 4} runs completed")
@@ -327,9 +369,9 @@ def populate(catalogue_path: Path) -> None:
             "nx": [60, 100],
         },
         observables=[
-            Observable("result.max_value",      dtype="scalar",   unit="K"),
-            Observable("result.final_residual", dtype="scalar",   unit="-"),
-            Observable("result.residuals",      dtype="array_1d", unit="-"),
+            "result.max_value",
+            "result.final_residual",
+            Observable("result.residuals", dtype="array_1d"),
         ],
     )
 
@@ -383,10 +425,7 @@ def populate(catalogue_path: Path) -> None:
             "k":  [0.05, 0.1, 0.2],
             "nx": [60,   80,  120],
         },
-        observables=[
-            Observable("result.max_value",      dtype="scalar", unit="K"),
-            Observable("result.final_residual", dtype="scalar", unit="-"),
-        ],
+        observables=["result.max_value", "result.final_residual"],
     )
 
     # Extractors: parse the captured stdout resource to pull scalar values.
@@ -454,6 +493,33 @@ def populate(catalogue_path: Path) -> None:
 
     if first_cli_run_id:
         print(f"    → To replay: sutra rerun {catalogue_path} {first_cli_run_id}")
+
+    # ── Studies: group related sweeps for cross-sweep rollup ───────────────
+    print("  Creating studies (cross-sweep groupings)…")
+    aero = cat.create_study(
+        name="Flat-plate aerodynamics",
+        description=(
+            "Coordinated aerodynamics campaign — direct sweep, grid convergence, "
+            "extractor-pattern variant, and the visualised version. They share "
+            "the catalogue-scoped result.drag_coeff / result.lift_coeff / "
+            "result.convergence vocabulary."
+        ),
+    )
+    for sw in (sweep1, sweep2, sweep3, sweep4):
+        aero.add_sweep(sw)
+
+    heat = cat.create_study(
+        name="1-D heat equation",
+        description="Heat solver runs — both inline (capture_output) and CLI-wrapped.",
+    )
+    heat.add_sweep(sweep5_cap)
+    heat.add_sweep(sweep6_cli)
+
+    aero_stats = aero.aggregate_stats()
+    if aero_stats and "result.drag_coeff" in aero_stats:
+        s = aero_stats["result.drag_coeff"]
+        print(f"    → '{aero.name}': aggregate result.drag_coeff "
+              f"across {s['n']} values: mean={s['mean']:.4g}")
 
     print("Done.")
 
