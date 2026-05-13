@@ -462,6 +462,85 @@ class Run:
         self._store.update_run_provenance(self._id, prov)
 
 
+class Study:
+    """A coordinated grouping of sweeps inside a catalogue.
+
+    A study is a lightweight label: it has a name, description, and tags. A sweep
+    can belong to zero or more studies. Studies are independent of the sweep's
+    observable schema — they exist purely for organizational rollup.
+    """
+
+    def __init__(self, study_id: int, store: Store) -> None:
+        self._id = study_id
+        self._store = store
+
+    @property
+    def id(self) -> int:
+        return self._id
+
+    @property
+    def uuid(self) -> str:
+        row = self._store.get_study(self._id)
+        return row.uuid if row else ""
+
+    @property
+    def name(self) -> str:
+        row = self._store.get_study(self._id)
+        return row.name if row else ""
+
+    def add_sweep(self, sweep: "Sweep", sort_order: int = 0) -> None:
+        self._store.add_sweep_to_study(self._id, sweep.id, sort_order)
+
+    def remove_sweep(self, sweep: "Sweep") -> None:
+        self._store.remove_sweep_from_study(self._id, sweep.id)
+
+    def list_sweeps(self) -> list:
+        return self._store.list_sweeps_in_study(self._id)
+
+    def update(
+        self, *,
+        name: str | None = None,
+        description: str | None = None,
+        tags: dict | None = None,
+    ) -> None:
+        self._store.update_study(self._id, name=name, description=description, tags=tags)
+
+    def delete(self) -> None:
+        self._store.delete_study(self._id)
+
+    def aggregate_stats(self) -> dict:
+        """Per-scalar-observable summary across all member sweeps' runs.
+
+        Returns {obs_name: {"n": int, "min": float, "max": float, "mean": float}}.
+        Skips observables with no recorded values.
+        """
+        import statistics
+
+        sweeps = self.list_sweeps()
+        values_by_name: dict[str, list[float]] = {}
+        for sw in sweeps:
+            obs_by_id = {o.id: o for o in self._store.list_observables(sw.id)}
+            for run in self._store.list_runs(sw.id):
+                for v in self._store.list_values_for_run(run.id):
+                    if v.scalar_value is None:
+                        continue
+                    obs = obs_by_id.get(v.observable_id)
+                    if obs is None:
+                        continue
+                    values_by_name.setdefault(obs.name, []).append(v.scalar_value)
+        out: dict[str, dict] = {}
+        for name, vals in values_by_name.items():
+            if not vals:
+                continue
+            out[name] = {
+                "n": len(vals),
+                "min": min(vals),
+                "max": max(vals),
+                "mean": statistics.fmean(vals),
+            }
+        return out
+
+
 class Sweep:
     """A named collection of runs over a parameter space."""
 
@@ -959,6 +1038,26 @@ class Catalogue:
     def list_observables(self) -> list:
         """All catalogue-scoped observables in this catalogue."""
         return self._store.list_catalogue_observables(self._id)
+
+    # ── Studies ───────────────────────────────────────────────────────────
+
+    def create_study(
+        self, name: str, description: str | None = None,
+        tags: dict | None = None,
+    ) -> "Study":
+        """Create a study — a coordinated grouping of sweeps."""
+        row = self._store.create_study(self._id, name, description, tags)
+        return Study(row.id, self._store)
+
+    def get_study(self, study_id: int | str) -> "Study | None":
+        if isinstance(study_id, str):
+            row = self._store.get_study_by_uuid(study_id)
+        else:
+            row = self._store.get_study(study_id)
+        return Study(row.id, self._store) if row is not None else None
+
+    def list_studies(self) -> list:
+        return self._store.list_studies(self._id)
 
     def create_sweep(
         self,

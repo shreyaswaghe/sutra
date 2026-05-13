@@ -58,6 +58,10 @@ def _new_artifact_edge_uuid() -> str:
     return _new_uuid("edge")
 
 
+def _new_study_uuid() -> str:
+    return _new_uuid("study")
+
+
 from sqlalchemy import JSON, Column, Index, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
@@ -266,3 +270,22 @@ class ArtifactEdge(SQLModel, table=True):
             name="uq_artifact_edge",
         ),
     )
+
+
+class Study(SQLModel, table=True):
+    id: Optional[int] = Field(default=None, primary_key=True)
+    uuid: str = Field(default_factory=_new_study_uuid, index=True)
+    catalogue_id: int = Field(foreign_key="catalogue.id", index=True)
+    name: str = Field(index=True)
+    description: Optional[str] = None
+    tags: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class SweepStudy(SQLModel, table=True):
+    __tablename__ = "sweep_study"
+    study_id: int = Field(foreign_key="study.id", primary_key=True)
+    sweep_id: int = Field(foreign_key="sweep.id", primary_key=True)
+    sort_order: int = Field(default=0)
+    added_at: datetime = Field(default_factory=_utcnow)

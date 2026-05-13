@@ -10,6 +10,8 @@ from sqlmodel import Session, SQLModel, col, create_engine, select
 
 import json as _json
 
+from .models import _utcnow as _utcnow  # type: ignore[attr-defined]
+
 from .models import (
     ArtifactEdge,
     ArtifactKind,
@@ -26,8 +28,10 @@ from .models import (
     Resource,
     Run,
     RunStatus,
+    Study,
     Sweep,
     SweepObservable,
+    SweepStudy,
 )
 
 
@@ -937,6 +941,127 @@ class Store:
                 for row in conn.execute(text(sql), {"cid": catalogue_id}).fetchall():
                     out.append({"kind": k.value, "id": row[0], "uuid": row[1]})
         return out
+
+    # ── Studies ───────────────────────────────────────────────────────────
+
+    def create_study(
+        self, catalogue_id: int, name: str,
+        description: str | None = None, tags: dict | None = None,
+    ) -> Study:
+        study = Study(
+            catalogue_id=catalogue_id, name=name,
+            description=description, tags=tags or {},
+        )
+        with self.session() as s:
+            s.add(study)
+            s.commit()
+            s.refresh(study)
+            return _detach(study)
+
+    def get_study(self, study_id: int) -> Study | None:
+        with self.session() as s:
+            return _detach(s.get(Study, study_id))
+
+    def get_study_by_uuid(self, study_uuid: str) -> Study | None:
+        with self.session() as s:
+            row = s.exec(select(Study).where(Study.uuid == study_uuid)).first()
+            return _detach(row) if row else None
+
+    def list_studies(self, catalogue_id: int) -> list[Study]:
+        with self.session() as s:
+            return [
+                _detach(r)
+                for r in s.exec(
+                    select(Study).where(Study.catalogue_id == catalogue_id).order_by(Study.id)
+                )
+            ]
+
+    def update_study(
+        self, study_id: int, *,
+        name: str | None = None,
+        description: str | None = None,
+        tags: dict | None = None,
+    ) -> Study | None:
+        with self.session() as s:
+            row = s.get(Study, study_id)
+            if row is None:
+                return None
+            if name is not None:
+                row.name = name
+            if description is not None:
+                row.description = description
+            if tags is not None:
+                row.tags = tags
+            row.updated_at = _utcnow()
+            s.add(row)
+            s.commit()
+            s.refresh(row)
+            return _detach(row)
+
+    def delete_study(self, study_id: int) -> None:
+        with self.session() as s:
+            for member in s.exec(
+                select(SweepStudy).where(SweepStudy.study_id == study_id)
+            ).all():
+                s.delete(member)
+            row = s.get(Study, study_id)
+            if row is not None:
+                s.delete(row)
+            s.commit()
+
+    def add_sweep_to_study(
+        self, study_id: int, sweep_id: int, sort_order: int = 0,
+    ) -> None:
+        """Idempotent. Subscribes a sweep to a study."""
+        with self.session() as s:
+            existing = s.exec(
+                select(SweepStudy).where(
+                    SweepStudy.study_id == study_id,
+                    SweepStudy.sweep_id == sweep_id,
+                )
+            ).first()
+            if existing is not None:
+                return
+            s.add(SweepStudy(
+                study_id=study_id, sweep_id=sweep_id, sort_order=sort_order,
+            ))
+            s.commit()
+
+    def remove_sweep_from_study(self, study_id: int, sweep_id: int) -> None:
+        with self.session() as s:
+            existing = s.exec(
+                select(SweepStudy).where(
+                    SweepStudy.study_id == study_id,
+                    SweepStudy.sweep_id == sweep_id,
+                )
+            ).first()
+            if existing is not None:
+                s.delete(existing)
+                s.commit()
+
+    def list_sweeps_in_study(self, study_id: int) -> list[Sweep]:
+        with self.session() as s:
+            return [
+                _detach(r)
+                for r in s.exec(
+                    select(Sweep)
+                    .join(SweepStudy, SweepStudy.sweep_id == Sweep.id)
+                    .where(SweepStudy.study_id == study_id)
+                    .order_by(SweepStudy.sort_order, Sweep.id)
+                )
+            ]
+
+    def list_studies_for_sweep(self, sweep_id: int) -> list[Study]:
+        with self.session() as s:
+            return [
+                _detach(r)
+                for r in s.exec(
+                    select(Study)
+                    .join(SweepStudy, SweepStudy.study_id == Study.id)
+                    .where(SweepStudy.sweep_id == sweep_id)
+                    .order_by(Study.id)
+                )
+            ]
 
     # ── PlotCard ──────────────────────────────────────────────────────────
 

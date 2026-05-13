@@ -858,6 +858,94 @@ def submit(path: str, sweep_id: int, user_script: str, show: bool) -> None:
         click.echo(f"Submitted Slurm job array: {result}")
 
 
+# ── studies ─────────────────────────────────────────────────────────────────
+
+@main.group()
+def studies() -> None:
+    """Manage studies — coordinated groupings of sweeps."""
+
+
+@studies.command("list")
+@click.argument("path", default=".", metavar="CATALOGUE_PATH")
+def studies_list(path: str) -> None:
+    """List studies in a catalogue."""
+    from .sdk import Catalogue
+
+    cat = Catalogue.open(path)
+    rows = cat.list_studies()
+    if not rows:
+        click.echo("(no studies)")
+        return
+    for st in rows:
+        click.echo(f"{st.uuid}  {st.name}  ({st.description or '—'})")
+
+
+@studies.command("create")
+@click.argument("path", default=".", metavar="CATALOGUE_PATH")
+@click.argument("name")
+@click.option("--description", "-d", default=None)
+def studies_create(path: str, name: str, description: str | None) -> None:
+    """Create a new study."""
+    from .sdk import Catalogue
+
+    cat = Catalogue.open(path)
+    study = cat.create_study(name=name, description=description)
+    click.echo(f"Created study {study.uuid}: {study.name}")
+
+
+@studies.command("show")
+@click.argument("path", metavar="CATALOGUE_PATH")
+@click.argument("study_uuid")
+def studies_show(path: str, study_uuid: str) -> None:
+    """Show a study with its member sweeps and aggregate stats."""
+    from .sdk import Catalogue
+
+    cat = Catalogue.open(path)
+    study = cat.get_study(study_uuid)
+    if study is None:
+        click.echo(f"Study {study_uuid} not found.", err=True)
+        raise click.exceptions.Exit(1)
+    row = cat._store.get_study(study.id)
+    click.echo(f"{row.name}  ({row.uuid})")
+    if row.description:
+        click.echo(row.description)
+    click.echo()
+    sweeps = study.list_sweeps()
+    click.echo(f"Sweeps ({len(sweeps)}):")
+    for sw in sweeps:
+        click.echo(f"  {sw.uuid}  {sw.name}")
+    stats = study.aggregate_stats()
+    if stats:
+        click.echo()
+        click.echo("Aggregate stats:")
+        for name, st in stats.items():
+            click.echo(
+                f"  {name}: n={st['n']} min={st['min']:.4g} "
+                f"max={st['max']:.4g} mean={st['mean']:.4g}"
+            )
+
+
+@studies.command("add-sweep")
+@click.argument("path", metavar="CATALOGUE_PATH")
+@click.argument("study_uuid")
+@click.argument("sweep_uuid")
+def studies_add_sweep(path: str, study_uuid: str, sweep_uuid: str) -> None:
+    """Add a sweep to a study."""
+    from .sdk import Catalogue
+
+    cat = Catalogue.open(path)
+    study = cat.get_study(study_uuid)
+    if study is None:
+        click.echo(f"Study {study_uuid} not found.", err=True)
+        raise click.exceptions.Exit(1)
+    sweep_row = cat._store.get_sweep_by_uuid(sweep_uuid)
+    if sweep_row is None:
+        click.echo(f"Sweep {sweep_uuid} not found.", err=True)
+        raise click.exceptions.Exit(1)
+    cat._store.add_sweep_to_study(study.id, sweep_row.id)
+    click.echo(f"Added sweep {sweep_uuid} to study {study.uuid}")
+
+
 # ── helpers ─────────────────────────────────────────────────────────────────
 
 def _fmt_duration(secs: float) -> str:
