@@ -51,6 +51,9 @@ coverage.xml
 demo_catalogue/
 batch_cat/
 test_cat*/
+quickstart_cat/
+sweep_cat/
+*_cat/
 .sutra/
 slurm_pipeline_cat/
 output/
