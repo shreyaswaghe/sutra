@@ -1,0 +1,378 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
+
+from ..core.array_store import ArrayStore
+from ..core.events import EventBus, RunEvent
+from ..core.models import RunStatus
+from ..core.resource_store import ResourceStore
+from ..core.store import Store
+
+router = APIRouter()
+
+_store: Store | None = None
+_array_store: ArrayStore | None = None
+_resource_store: ResourceStore | None = None
+_root_path: Path | None = None
+_event_bus: EventBus | None = None
+_catalogue_id: int | None = None
+
+
+def init_stores(
+    store: Store,
+    array_store: ArrayStore,
+    resource_store: ResourceStore,
+    root: Path,
+    event_bus: EventBus,
+) -> None:
+    global _store, _array_store, _resource_store, _root_path, _event_bus, _catalogue_id
+    _store = store
+    _array_store = array_store
+    _resource_store = resource_store
+    _root_path = root
+    _event_bus = event_bus
+    cat = store.get_catalogue_by_path(str(root))
+    _catalogue_id = cat.id if cat else None
+
+
+# ── Request/response models ────────────────────────────────────────────────
+
+class CreateCatalogueRequest(BaseModel):
+    name: str
+    description: str | None = None
+    root_path: str
+
+
+class ObservableDecl(BaseModel):
+    name: str
+    stage: str = "result"
+    dtype: str = "scalar"
+    unit: str | None = None
+    description: str | None = None
+
+
+class CreateSweepRequest(BaseModel):
+    catalogue_id: int
+    name: str
+    description: str | None = None
+    parameter_schema: dict
+    tags: dict = {}
+    observables: list[ObservableDecl] = []
+
+
+class CreateRunRequest(BaseModel):
+    sweep_id: int
+    parameters: dict
+    tags: dict = {}
+
+
+class UpdateRunStatusRequest(BaseModel):
+    status: RunStatus
+
+
+class RecordScalarRequest(BaseModel):
+    observable_name: str
+    value: float
+
+
+# ── Catalogues ────────────────────────────────────────────────────────────
+
+@router.post("/catalogues")
+def create_catalogue(req: CreateCatalogueRequest):
+    return _store.create_catalogue(req.name, req.description, req.root_path)
+
+
+@router.get("/catalogues")
+def list_catalogues():
+    return _store.list_catalogues()
+
+
+@router.get("/catalogues/{catalogue_id}/sweeps")
+def list_sweeps(catalogue_id: int):
+    return _store.list_sweeps(catalogue_id)
+
+
+# ── Sweeps ────────────────────────────────────────────────────────────────
+
+@router.post("/sweeps")
+def create_sweep(req: CreateSweepRequest):
+    sweep = _store.create_sweep(
+        req.catalogue_id, req.name, req.description, req.parameter_schema, req.tags
+    )
+    for obs in req.observables:
+        _store.create_observable(
+            sweep_id=sweep.id,
+            name=obs.name,
+            stage=obs.stage,
+            dtype=obs.dtype,
+            unit=obs.unit,
+            description=obs.description,
+        )
+    return sweep
+
+
+@router.get("/sweeps/{sweep_id}")
+def get_sweep(sweep_id: int):
+    sweep = _store.get_sweep(sweep_id)
+    if sweep is None:
+        raise HTTPException(404, "Sweep not found")
+    return sweep
+
+
+@router.get("/sweeps/{sweep_id}/runs")
+def list_runs(sweep_id: int):
+    return _store.list_runs(sweep_id)
+
+
+@router.get("/sweeps/{sweep_id}/observables")
+def list_observables(sweep_id: int):
+    return _store.list_observables(sweep_id)
+
+
+@router.get("/sweeps/{sweep_id}/summary")
+def sweep_summary(sweep_id: int):
+    """Aggregate table: one row per run with parameters + scalar observable values."""
+    return _store.list_scalar_values_for_sweep(sweep_id)
+
+
+# ── Runs ──────────────────────────────────────────────────────────────────
+
+@router.post("/runs")
+def create_run(req: CreateRunRequest):
+    return _store.create_run(req.sweep_id, req.parameters, req.tags)
+
+
+@router.get("/runs/{run_id}")
+def get_run(run_id: int):
+    run = _store.get_run(run_id)
+    if run is None:
+        raise HTTPException(404, "Run not found")
+    return run
+
+
+@router.patch("/runs/{run_id}/status")
+def update_run_status(run_id: int, req: UpdateRunStatusRequest):
+    run = _store.get_run(run_id)
+    if run is None:
+        raise HTTPException(404, "Run not found")
+    started_at = datetime.now(timezone.utc) if req.status == RunStatus.running else None
+    completed_at = (
+        datetime.now(timezone.utc)
+        if req.status in (RunStatus.completed, RunStatus.failed)
+        else None
+    )
+    _store.update_run_status(run_id, req.status, started_at, completed_at)
+    _event_bus.publish(
+        RunEvent(event_type=f"run_{req.status.value}", sweep_id=run.sweep_id, run_id=run_id)
+    )
+    return {"ok": True}
+
+
+@router.post("/runs/{run_id}/values")
+def record_value(run_id: int, req: RecordScalarRequest):
+    run = _store.get_run(run_id)
+    if run is None:
+        raise HTTPException(404, "Run not found")
+    obs = _store.get_observable_by_name(run.sweep_id, req.observable_name)
+    if obs is None:
+        raise HTTPException(404, f"Observable '{req.observable_name}' not declared for this sweep")
+    val = _store.record_value(run_id, obs.id, req.value, None)
+    _event_bus.publish(
+        RunEvent(
+            event_type="value_recorded",
+            sweep_id=run.sweep_id,
+            run_id=run_id,
+            data={"observable": req.observable_name},
+        )
+    )
+    return val
+
+
+@router.get("/runs/{run_id}/values")
+def list_run_values(run_id: int):
+    return _store.list_values_for_run(run_id)
+
+
+@router.get("/runs/{run_id}/resources")
+def list_run_resources(run_id: int):
+    return _store.list_resources_for_run(run_id)
+
+
+@router.get("/runs/{run_id}/visuals")
+def list_run_visuals(run_id: int):
+    """Return structured data for all image/video observables on this run."""
+    pairs = _store.list_visual_values_for_run(run_id)
+    result = []
+    for val, obs in pairs:
+        res = _store.get_resource(val.resource_id) if val.resource_id else None
+        result.append({
+            "observable": obs.name,
+            "dtype": obs.dtype.value if hasattr(obs.dtype, "value") else obs.dtype,
+            "obs_value_id": val.id,
+            "resource_id": val.resource_id,
+            "resource_uuid": res.uuid if res else None,
+        })
+    return result
+
+
+@router.get("/sweeps/{sweep_id}/visuals/{observable_name:path}")
+def list_sweep_visuals(sweep_id: int, observable_name: str):
+    """Return per-run visual data for one observable across an entire sweep."""
+    pairs = _store.list_visual_values_for_sweep(sweep_id, observable_name)
+    obs_row = _store.get_observable_by_name(sweep_id, observable_name)
+    dtype = obs_row.dtype.value if obs_row and hasattr(obs_row.dtype, "value") else "image"
+    result = []
+    for val, run in pairs:
+        res = _store.get_resource(val.resource_id) if val.resource_id else None
+        result.append({
+            "run_uuid": run.uuid,
+            "parameters": run.parameters,
+            "obs_value_id": val.id,
+            "dtype": dtype,
+            "resource_id": val.resource_id,
+            "resource_uuid": res.uuid if res else None,
+        })
+    return result
+
+
+# ── Resources ─────────────────────────────────────────────────────────────
+
+@router.post("/runs/{run_id}/resources")
+async def attach_resource(
+    run_id: int,
+    file: UploadFile = File(...),
+    name: str = Query(default=""),
+    resource_type: str = Query(default="custom"),
+):
+    data = await file.read()
+    file_hash, rel_path, file_size = _resource_store.store_bytes(data)
+    return _store.create_resource(
+        run_id=run_id,
+        name=name or file.filename or "resource",
+        resource_type=resource_type,
+        file_hash=file_hash,
+        rel_path=rel_path,
+        file_size=file_size,
+        mime_type=file.content_type,
+        metadata={},
+    )
+
+
+@router.get("/resources/{resource_id}/download")
+def download_resource(resource_id: int):
+    res = _store.get_resource(resource_id)
+    if res is None:
+        raise HTTPException(404, "Resource not found")
+    file_path = _resource_store.get_path(res.file_hash)
+    if not file_path.exists():
+        raise HTTPException(404, "File not found on disk")
+    return FileResponse(
+        str(file_path),
+        filename=res.name,
+        media_type=res.mime_type or "application/octet-stream",
+    )
+
+
+# ── SSE event stream ──────────────────────────────────────────────────────
+
+@router.get("/llm/config")
+def get_llm_config():
+    """Return current LLM configuration (model, base_url — no API key)."""
+    from ..llm.config import LLMConfig
+    cfg = LLMConfig.load(_root_path)
+    return {"model": cfg.model, "base_url": cfg.base_url}
+
+
+class ChatMessage(BaseModel):
+    role: str   # "user" | "assistant"
+    content: str
+
+
+class ChatRequest(BaseModel):
+    messages:    list[ChatMessage]
+    sweep_uuid:  str | None = None   # e.g. "sweep-abc123"
+    run_uuid:    str | None = None   # e.g. "run-abc123"
+
+
+@router.post("/chat")
+def chat(req: ChatRequest):
+    """Stream an LLM response as server-sent events."""
+    from ..llm.config import LLMConfig
+    from ..llm.agent import stream_chat
+
+    config = LLMConfig.load(_root_path)
+    resource_root = _root_path / ".sutra" / "resources"
+
+    # Inject rich page context into last user message using UUIDs
+    messages = [m.model_dump() for m in req.messages]
+    ctx_parts = []
+    if req.sweep_uuid and _store is not None:
+        sw = _store.get_sweep_by_uuid(req.sweep_uuid)
+        if sw:
+            runs = _store.list_runs(sw.id)
+            n_done = sum(1 for r in runs if r.status.value in ("completed", "harvested"))
+            params = list(sw.parameter_schema.keys()) if sw.parameter_schema else []
+            obs = [o.name for o in _store.list_observables(sw.id)]
+            ctx_parts.append(
+                f"Current page: sweep '{sw.name}' (sweep_uuid={sw.uuid}), "
+                f"{n_done}/{len(runs)} completed runs, "
+                f"params={params}, observables={obs}"
+            )
+        else:
+            ctx_parts.append(f"Current sweep_uuid: {req.sweep_uuid}")
+    if req.run_uuid and _store is not None:
+        run = _store.get_run_by_uuid(req.run_uuid)
+        if run:
+            sw = _store.get_sweep(run.sweep_id)
+            ctx_parts.append(
+                f"Current page: run {run.uuid} (status={run.status.value}, "
+                f"sweep='{sw.name if sw else run.sweep_id}', "
+                f"params={run.parameters})"
+            )
+        else:
+            ctx_parts.append(f"Current run_uuid: {req.run_uuid}")
+
+    if ctx_parts and messages and messages[-1]["role"] == "user":
+        ctx = "; ".join(ctx_parts)
+        last = messages[-1]
+        messages[-1] = {**last, "content": f"[Context: {ctx}]\n{last['content']}"}
+
+    def generator():
+        yield from stream_chat(messages, _store, resource_root, _catalogue_id, config)
+
+    return StreamingResponse(generator(), media_type="text/event-stream")
+
+
+@router.get("/events")
+async def sse_events():
+    """Server-sent events stream for real-time run updates."""
+
+    async def generator():
+        q = _event_bus.subscribe()
+        try:
+            while True:
+                try:
+                    event: RunEvent = await asyncio.wait_for(q.get(), timeout=30.0)
+                    payload = json.dumps(
+                        {
+                            "type": event.event_type,
+                            "sweep_id": event.sweep_id,
+                            "run_id": event.run_id,
+                            "data": event.data,
+                        }
+                    )
+                    yield f"data: {payload}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keep-alive\n\n"
+        finally:
+            _event_bus.unsubscribe(q)
+
+    return StreamingResponse(generator(), media_type="text/event-stream")

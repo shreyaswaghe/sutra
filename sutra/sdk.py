@@ -1,0 +1,1043 @@
+from __future__ import annotations
+
+import importlib.metadata
+import os
+import platform
+import socket
+import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Generator
+
+import numpy as np
+
+from .core.array_store import ArrayStore
+from .core.git_utils import check_clean
+from .core.models import (
+    ArtifactKind,
+    EDGE_CONSUMED,
+    EDGE_CONTINUED_FROM,
+    ObservableDtype,
+    RunStatus,
+)
+from .core.resource_store import ResourceStore
+from .core.store import Store
+
+_SUTRA_DIR = ".sutra"
+
+
+class _TeeWriter:
+    """A write-through proxy that mirrors output to both the original stream and a BytesIO buffer.
+
+    Designed to replace sys.stdout / sys.stderr temporarily so that all output is
+    captured while still appearing on the terminal.
+    """
+
+    def __init__(self, original, buffer: "io.BytesIO") -> None:
+        import io as _io
+        self._original = original
+        self._buffer = buffer
+
+    def write(self, data) -> int:
+        import io as _io
+        if isinstance(data, str):
+            encoded = data.encode(self.encoding or "utf-8", errors="replace")
+        else:
+            encoded = data
+        self._buffer.write(encoded)
+        return self._original.write(data)
+
+    def flush(self) -> None:
+        self._original.flush()
+
+    def fileno(self):
+        import io as _io
+        raise _io.UnsupportedOperation("fileno")
+
+    @property
+    def encoding(self):
+        return getattr(self._original, "encoding", "utf-8")
+
+    def __getattr__(self, name):
+        # Forward any other attribute access to the wrapped stream
+        return getattr(self._original, name)
+
+
+def _capture_env() -> dict:
+    """Capture host platform and installed package versions."""
+    env: dict = {
+        "hostname": socket.gethostname(),
+        "os": f"{platform.system()} {platform.release()}",
+        "python": sys.version.split()[0],
+        "cpu_count": os.cpu_count(),
+    }
+    try:
+        import psutil
+        env["ram_gb"] = round(psutil.virtual_memory().total / (1024 ** 3), 1)
+    except ImportError:
+        pass
+    try:
+        env["packages"] = {
+            dist.metadata["Name"]: dist.metadata["Version"]
+            for dist in importlib.metadata.distributions()
+            if dist.metadata.get("Name")
+        }
+    except Exception:
+        pass
+    return env
+
+
+@dataclass
+class Observable:
+    """Declaration of a named, typed quantity to be tracked across runs."""
+
+    name: str
+    dtype: str = "scalar"
+    unit: str | None = None
+    description: str | None = None
+    stage: str = "result"
+
+
+@dataclass
+class ExtractorDef:
+    """Binding between a resource name/type and an observable extraction function."""
+
+    observable: str
+    resource_name: str          # matched against Resource.name (then Resource.resource_type)
+    fn: Callable[[Path], Any]   # receives absolute path to the file, returns scalar or array
+
+
+def _encode_image(value: Any) -> bytes:
+    """Convert a value to PNG bytes.
+
+    Accepts: PIL.Image, np.ndarray (2D grey or 3D RGB/RGBA), Path, or bytes.
+    For float arrays the values are normalised to [0, 255] before encoding.
+    """
+    import io
+    if isinstance(value, bytes):
+        return value
+    if isinstance(value, Path):
+        return value.read_bytes()
+    try:
+        from PIL import Image as _PILImage
+    except ImportError:
+        raise ImportError("Pillow is required for image observables: pip install Pillow")
+    if isinstance(value, _PILImage.Image):
+        buf = io.BytesIO()
+        value.save(buf, format="PNG")
+        return buf.getvalue()
+    if isinstance(value, np.ndarray):
+        arr = value
+        if arr.ndim == 2:
+            if arr.dtype != np.uint8:
+                lo, hi = arr.min(), arr.max()
+                arr = ((arr - lo) / (hi - lo + 1e-12) * 255).astype(np.uint8)
+            img = _PILImage.fromarray(arr, mode="L")
+        elif arr.ndim == 3:
+            if arr.dtype != np.uint8:
+                if arr.max() <= 1.0:
+                    arr = (arr * 255).clip(0, 255).astype(np.uint8)
+                else:
+                    arr = arr.clip(0, 255).astype(np.uint8)
+            mode = "RGBA" if arr.shape[2] == 4 else "RGB"
+            img = _PILImage.fromarray(arr, mode=mode)
+        else:
+            raise ValueError(
+                f"Cannot encode array with shape {arr.shape} as image; "
+                "expected 2D (grayscale) or 3D (RGB/RGBA)"
+            )
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+    raise TypeError(
+        f"Cannot encode {type(value).__name__} as image; "
+        "expected PIL.Image, np.ndarray, Path, or bytes"
+    )
+
+
+
+class Run:
+    """Context object representing one active or resumed experiment run."""
+
+    def __init__(
+        self,
+        run_id: int,
+        sweep_id: int,
+        store: Store,
+        array_store: ArrayStore,
+        resource_store: ResourceStore,
+        extractors: list[ExtractorDef],
+    ) -> None:
+        self._id = run_id
+        self._sweep_id = sweep_id
+        self._store = store
+        self._array_store = array_store
+        self._resource_store = resource_store
+        self._extractors = extractors
+
+    @property
+    def id(self) -> int:
+        return self._id
+
+    @property
+    def uuid(self) -> str:
+        run = self._store.get_run(self._id)
+        return run.uuid if run else ""
+
+    @property
+    def parameters(self) -> dict[str, Any]:
+        run = self._store.get_run(self._id)
+        return run.parameters if run else {}
+
+    def record(self, observable_name: str, value: Any) -> None:
+        """Record a value for a declared observable."""
+        obs = self._store.get_observable_by_name(self._sweep_id, observable_name)
+        if obs is None:
+            raise ValueError(
+                f"Observable '{observable_name}' not declared for sweep {self._sweep_id}. "
+                "Declare it in create_sweep() before recording."
+            )
+        if obs.dtype == ObservableDtype.scalar:
+            self._store.record_value(self._id, obs.id, float(value), None)
+
+        elif obs.dtype in (ObservableDtype.array_1d, ObservableDtype.array_2d, ObservableDtype.array_3d):
+            arr = np.asarray(value)
+            key = self._array_store.write(self._id, observable_name, arr)
+            self._store.record_value(self._id, obs.id, None, key)
+
+        elif obs.dtype == ObservableDtype.image:
+            png = _encode_image(value)
+            fhash, rel, size = self._resource_store.store_bytes(png)
+            res = self._store.create_resource(
+                run_id=self._id,
+                name=f"{observable_name}.png",
+                resource_type="_observable_image",
+                file_hash=fhash, rel_path=rel, file_size=size,
+                mime_type="image/png",
+                metadata={"observable": observable_name},
+            )
+            self._store.record_value(self._id, obs.id, None, None, resource_id=res.id)
+
+        elif obs.dtype == ObservableDtype.video:
+            if isinstance(value, Path):
+                fhash, rel, size = self._resource_store.store(value)
+                suffix = value.suffix.lower()
+                mime = "video/webm" if suffix == ".webm" else "video/mp4"
+                fname = f"{observable_name}{suffix}"
+            elif isinstance(value, bytes):
+                fhash, rel, size = self._resource_store.store_bytes(value)
+                mime = "video/mp4"
+                fname = f"{observable_name}.mp4"
+            else:
+                raise TypeError(
+                    f"video observable expects Path or bytes, got {type(value).__name__}"
+                )
+            res = self._store.create_resource(
+                run_id=self._id,
+                name=fname,
+                resource_type="_observable_video",
+                file_hash=fhash, rel_path=rel, file_size=size,
+                mime_type=mime,
+                metadata={"observable": observable_name},
+            )
+            self._store.record_value(self._id, obs.id, None, None, resource_id=res.id)
+
+    def attach_resource(
+        self,
+        name: str,
+        source_path: str | Path,
+        resource_type: str = "custom",
+        mime_type: str | None = None,
+        metadata: dict | None = None,
+        copy: bool = True,
+    ) -> None:
+        """Attach a file artifact to this run.
+
+        copy=True  (default): file is copied into the content-addressed store.
+                              Duplicates are free — same hash means no second copy.
+        copy=False:           only the hash + absolute path are recorded; the
+                              original file is not touched and must remain accessible.
+        """
+        src = Path(source_path)
+        if copy:
+            file_hash, rel_path, file_size = self._resource_store.store(src)
+            self._store.create_resource(
+                run_id=self._id, name=name, resource_type=resource_type,
+                file_hash=file_hash, rel_path=rel_path, file_size=file_size,
+                mime_type=mime_type, metadata=metadata or {},
+                stored=True, abs_path=None,
+            )
+        else:
+            file_hash, abs_str, file_size = self._resource_store.register(src)
+            self._store.create_resource(
+                run_id=self._id, name=name, resource_type=resource_type,
+                file_hash=file_hash, rel_path="", file_size=file_size,
+                mime_type=mime_type, metadata=metadata or {},
+                stored=False, abs_path=abs_str,
+            )
+
+    def use_resource(
+        self,
+        resource_id: int,
+        *,
+        name: str | None = None,
+        role: str = "input",
+    ) -> None:
+        """Declare that this run consumed an existing resource as input.
+
+        Records a `consumed` lineage edge from the resource to this run. The resource
+        must already exist (typically a library resource created via Catalogue.add_resource,
+        or a resource produced by an earlier run).
+        """
+        self._store.add_edge(
+            ArtifactKind.resource, resource_id,
+            ArtifactKind.run, self._id,
+            EDGE_CONSUMED, name=name, role=role,
+        )
+
+    def continue_from(self, prior_run_id: int) -> None:
+        """Declare that this run continues (restarts from) a prior run.
+
+        Records a `continued_from` lineage edge prior_run → this run.
+        """
+        self._store.add_edge(
+            ArtifactKind.run, prior_run_id,
+            ArtifactKind.run, self._id,
+            EDGE_CONTINUED_FROM,
+        )
+
+    def extract_observables(self) -> None:
+        """Run all registered extractors against this run's attached resources."""
+        resources = self._store.list_resources_for_run(self._id)
+        by_name = {r.name: r for r in resources}
+        by_type: dict[str, list] = {}
+        for r in resources:
+            by_type.setdefault(r.resource_type, []).append(r)
+
+        for ext in self._extractors:
+            # Match resource by name first, then by resource_type
+            res = by_name.get(ext.resource_name) or (
+                by_type.get(ext.resource_name, [None])[0]
+            )
+            if res is None:
+                continue
+            file_path = self._resource_store.get_path(res.file_hash)
+            if not file_path.exists():
+                continue
+            value = ext.fn(file_path)
+            self.record(ext.observable, value)
+
+    @classmethod
+    @contextmanager
+    def resume(
+        cls, catalogue_path: str | Path, run_id: int
+    ) -> Generator["Run", None, None]:
+        """Resume an existing pending/submitted run from a compute node or wrapper script.
+
+        Sets status to running on entry; completed on clean exit, failed on exception.
+        Reads SUTRA_CATALOGUE_PATH / SUTRA_RUN_ID from env if not passed explicitly.
+        """
+        root = Path(catalogue_path).resolve()
+        sutra_dir = root / _SUTRA_DIR
+
+        store = Store(sutra_dir / "catalogue.db")
+        array_store = ArrayStore(sutra_dir / "arrays.h5")
+        resource_store = ResourceStore(sutra_dir / "resources")
+
+        db_run = store.get_run(run_id)
+        if db_run is None:
+            raise ValueError(f"Run {run_id} not found in {catalogue_path}")
+
+        store.update_run_status(
+            run_id, RunStatus.running, started_at=datetime.now(timezone.utc)
+        )
+        run_obj = cls(run_id, db_run.sweep_id, store, array_store, resource_store, [])
+        try:
+            yield run_obj
+            store.update_run_status(
+                run_id, RunStatus.completed, completed_at=datetime.now(timezone.utc)
+            )
+        except Exception:
+            store.update_run_status(
+                run_id, RunStatus.failed, completed_at=datetime.now(timezone.utc)
+            )
+            raise
+
+    @classmethod
+    @contextmanager
+    def resume_by_uuid(
+        cls, catalogue_path: str | Path, run_uuid: str
+    ) -> Generator["Run", None, None]:
+        """Like resume() but accepts a UUID string instead of an integer ID.
+
+        Preferred entry point for the slurm-pipeline integration adapter,
+        where the compute node knows the UUID from the run-map file but not
+        the internal integer primary key.
+        """
+        root = Path(catalogue_path).resolve()
+        sutra_dir = root / _SUTRA_DIR
+
+        store = Store(sutra_dir / "catalogue.db")
+        array_store = ArrayStore(sutra_dir / "arrays.h5")
+        resource_store = ResourceStore(sutra_dir / "resources")
+
+        db_run = store.get_run_by_uuid(run_uuid)
+        if db_run is None:
+            raise ValueError(f"Run '{run_uuid}' not found in {catalogue_path}")
+
+        run_id = db_run.id
+        store.update_run_status(
+            run_id, RunStatus.running, started_at=datetime.now(timezone.utc)
+        )
+        run_obj = cls(run_id, db_run.sweep_id, store, array_store, resource_store, [])
+        try:
+            yield run_obj
+            store.update_run_status(
+                run_id, RunStatus.completed, completed_at=datetime.now(timezone.utc)
+            )
+        except Exception:
+            store.update_run_status(
+                run_id, RunStatus.failed, completed_at=datetime.now(timezone.utc)
+            )
+            raise
+
+    @classmethod
+    def resume_from_env(cls) -> "Run":
+        """Convenience: open a resume context using SUTRA_* environment variables.
+
+        Returns a plain Run (not a context manager). Caller is responsible for
+        calling run.mark_completed() / run.mark_failed() explicitly.
+        """
+        import os
+
+        cat_path = os.environ.get("SUTRA_CATALOGUE_PATH")
+        run_id = os.environ.get("SUTRA_RUN_ID")
+        if not cat_path or not run_id:
+            raise RuntimeError(
+                "SUTRA_CATALOGUE_PATH and SUTRA_RUN_ID must be set in the environment. "
+                "These are exported automatically by the Slurm array script."
+            )
+        root = Path(cat_path).resolve()
+        sutra_dir = root / _SUTRA_DIR
+        store = Store(sutra_dir / "catalogue.db")
+        array_store = ArrayStore(sutra_dir / "arrays.h5")
+        resource_store = ResourceStore(sutra_dir / "resources")
+
+        db_run = store.get_run(int(run_id))
+        if db_run is None:
+            raise ValueError(f"Run {run_id} not found in {cat_path}")
+
+        store.update_run_status(
+            int(run_id), RunStatus.running, started_at=datetime.now(timezone.utc)
+        )
+        return cls(int(run_id), db_run.sweep_id, store, array_store, resource_store, [])
+
+    def mark_completed(self) -> None:
+        self._store.update_run_status(
+            self._id, RunStatus.completed, completed_at=datetime.now(timezone.utc)
+        )
+
+    def mark_failed(self) -> None:
+        self._store.update_run_status(
+            self._id, RunStatus.failed, completed_at=datetime.now(timezone.utc)
+        )
+
+    def record_command(self, cmd: str) -> None:
+        """Append an exact command string to this run's provenance record."""
+        run = self._store.get_run(self._id)
+        prov = dict(run.provenance or {})
+        prov.setdefault("commands", []).append(cmd)
+        self._store.update_run_provenance(self._id, prov)
+
+
+class Sweep:
+    """A named collection of runs over a parameter space."""
+
+    def __init__(
+        self,
+        sweep_id: int,
+        store: Store,
+        array_store: ArrayStore,
+        resource_store: ResourceStore,
+        catalogue_path: Path | None = None,
+    ) -> None:
+        self._id = sweep_id
+        self._store = store
+        self._array_store = array_store
+        self._resource_store = resource_store
+        self._catalogue_path = catalogue_path
+        self._extractors: list[ExtractorDef] = []
+
+    @property
+    def id(self) -> int:
+        return self._id
+
+    # ── Extractor registration ────────────────────────────────────────────
+
+    def add_extractor(
+        self,
+        observable: str,
+        resource: str,
+        fn: Callable[[Path], Any],
+    ) -> None:
+        """Register a function that extracts an observable from an attached resource.
+
+        Args:
+            observable: name of a declared observable (must exist in this sweep).
+            resource:   resource name (or resource_type) to match against.
+            fn:         callable that receives an absolute Path and returns a scalar
+                        or numpy array compatible with the observable's dtype.
+        """
+        self._extractors.append(ExtractorDef(observable=observable, resource_name=resource, fn=fn))
+
+    def add_visualizer(
+        self,
+        observable: str,
+        resource: str,
+        fn: Callable[[Path], Any],
+    ) -> None:
+        """Register a function that generates a visual observable from an attached resource.
+
+        Works identically to add_extractor — the observable's dtype (image, video)
+        determines how the return value is stored.
+
+        Args:
+            observable: name of a declared image/video observable.
+            resource:   resource name (or resource_type) to read.
+            fn:         callable that receives an absolute Path and returns a
+                        PIL.Image, np.ndarray, Path, bytes, or list thereof.
+        """
+        self._extractors.append(ExtractorDef(observable=observable, resource_name=resource, fn=fn))
+
+    # ── Run execution ─────────────────────────────────────────────────────
+
+    @contextmanager
+    def run(self, allow_dirty: bool = False, capture_output: bool = False, **parameters: Any) -> Generator[Run, None, None]:
+        """Context manager for a single synchronous experiment run.
+
+        Status goes pending → running on entry; completed on clean exit, failed on exception.
+        Raises DirtyRepositoryError if the git working tree has uncommitted changes
+        (pass allow_dirty=True to override).
+
+        When capture_output=True, sys.stdout and sys.stderr are intercepted via
+        _TeeWriter so that all printed output is both displayed on the terminal AND
+        attached to the run record as "stdout"/"stderr" resources after the block exits.
+        """
+        import io as _io
+
+        git_info = check_clean(allow_dirty=allow_dirty)
+        provenance: dict = {
+            "argv": sys.argv[:],
+            "commands": [],
+            "env": _capture_env(),
+            **({
+                "git_commit": git_info["commit"],
+                "git_branch": git_info["branch"],
+                "git_dirty":  git_info["dirty"],
+                "git_remote": git_info.get("remote"),
+            } if git_info else {}),
+        }
+        db_run = self._store.create_run(self._id, parameters, {})
+        self._store.update_run_provenance(db_run.id, provenance)
+        self._store.update_run_status(
+            db_run.id, RunStatus.running, started_at=datetime.now(timezone.utc)
+        )
+        run_obj = Run(
+            db_run.id, self._id, self._store, self._array_store,
+            self._resource_store, self._extractors,
+        )
+
+        # Set up output capture if requested
+        if capture_output:
+            stdout_buf = _io.BytesIO()
+            stderr_buf = _io.BytesIO()
+            orig_stdout = sys.stdout
+            orig_stderr = sys.stderr
+            sys.stdout = _TeeWriter(orig_stdout, stdout_buf)
+            sys.stderr = _TeeWriter(orig_stderr, stderr_buf)
+        else:
+            stdout_buf = stderr_buf = None
+            orig_stdout = orig_stderr = None
+
+        def _attach_output_buffers(run_id: int) -> None:
+            """Store captured stdout/stderr as resources on the run."""
+            if stdout_buf is None:
+                return
+            for buf, name, rtype in (
+                (stdout_buf, "stdout", "stdout"),
+                (stderr_buf, "stderr", "stderr"),
+            ):
+                data = buf.getvalue()
+                file_hash, rel_path, file_size = self._resource_store.store_bytes(data)
+                self._store.create_resource(
+                    run_id=run_id,
+                    name=name,
+                    resource_type=rtype,
+                    file_hash=file_hash,
+                    rel_path=rel_path,
+                    file_size=file_size,
+                    mime_type="text/plain",
+                    metadata={},
+                )
+
+        try:
+            yield run_obj
+            if capture_output:
+                sys.stdout = orig_stdout
+                sys.stderr = orig_stderr
+            _attach_output_buffers(db_run.id)
+            self._store.update_run_status(
+                db_run.id, RunStatus.completed, completed_at=datetime.now(timezone.utc)
+            )
+        except Exception:
+            if capture_output:
+                sys.stdout = orig_stdout
+                sys.stderr = orig_stderr
+            _attach_output_buffers(db_run.id)
+            self._store.update_run_status(
+                db_run.id, RunStatus.failed, completed_at=datetime.now(timezone.utc)
+            )
+            raise
+
+    # ── Batch execution ───────────────────────────────────────────────────
+
+    def plan(self, configs: list[dict[str, Any]], allow_dirty: bool = False) -> list[Run]:
+        """Pre-create pending Run records for all configs without executing anything.
+
+        Raises DirtyRepositoryError if the working tree has uncommitted changes.
+        Returns a list of Run objects.
+        """
+        git_info = check_clean(allow_dirty=allow_dirty)
+        provenance: dict = {
+            "argv": sys.argv[:],
+            "commands": [],
+            "env": _capture_env(),
+            **({
+                "git_commit": git_info["commit"],
+                "git_branch": git_info["branch"],
+                "git_dirty":  git_info["dirty"],
+                "git_remote": git_info.get("remote"),
+            } if git_info else {}),
+        }
+        runs = []
+        for params in configs:
+            db_run = self._store.create_run(self._id, params, {})
+            self._store.update_run_provenance(db_run.id, provenance)
+            runs.append(
+                Run(db_run.id, self._id, self._store, self._array_store,
+                    self._resource_store, self._extractors)
+            )
+        return runs
+
+    def write_run_map(self, path: str | Path, runs: list[Run]) -> Path:
+        """Write a JSON run-map file so the slurm-pipeline adapter can match
+        compute-node parameter combinations back to Sutra run UUIDs.
+
+        Each entry is ``{"run_uuid": "run-...", "params": {...}}``.  The adapter
+        does parameter-value matching rather than relying on array-task ordering,
+        so the file order does not need to align with slurm-pipeline's
+        ``itertools.product`` ordering.
+
+        Args:
+            path: destination path on NFS (parent dirs created automatically).
+            runs: the list returned by ``sweep.plan()``.
+
+        Returns:
+            The resolved path that was written.
+        """
+        import json as _json_mod
+
+        entries = [{"run_uuid": run.uuid, "params": run.parameters} for run in runs]
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(_json_mod.dumps(entries, indent=2))
+        return p
+
+    def submit_slurm(
+        self,
+        user_script: str | Path,
+        run_ids: list[int] | None = None,
+        dry_run: bool = False,
+    ) -> str:
+        """Submit pending runs as a Slurm job array.
+
+        Generates a wrapper script that exports SUTRA_RUN_ID / SUTRA_CATALOGUE_PATH
+        for each array task, then execs the user's worker script.  Resource
+        directives (#SBATCH --partition / --time / --mem) belong in the user
+        script or passed as sbatch flags at submission time.
+
+        Args:
+            user_script: path to a bash worker script.
+            run_ids:     explicit list of run IDs; defaults to all pending runs.
+            dry_run:     if True, return the generated script text instead of
+                         submitting.
+
+        Returns:
+            Slurm job ID string, or the script text when dry_run=True.
+        """
+        from .slurm import generate_array_script, submit as _submit
+
+        if run_ids is None:
+            pending = self._store.list_runs_by_status(self._id, RunStatus.pending)
+            run_ids = [r.id for r in pending]
+
+        if not run_ids:
+            raise ValueError("No pending runs to submit — call sweep.plan() first.")
+
+        cat_path = self._catalogue_path or Path(".")
+        script = generate_array_script(run_ids, cat_path, user_script)
+
+        if dry_run:
+            return script
+
+        slurm_dir = cat_path / _SUTRA_DIR / "slurm"
+        slurm_dir.mkdir(parents=True, exist_ok=True)
+        sweep_db = self._store.get_sweep(self._id)
+        sweep_uuid = sweep_db.uuid if sweep_db else f"sweep-{self._id}"
+        ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        tmp_script = slurm_dir / f"pending_{ts}_{sweep_uuid}.sh"
+        tmp_script.write_text(script)
+
+        job_id = _submit(tmp_script)
+
+        final_script = slurm_dir / f"{job_id}_{sweep_uuid}.sh"
+        tmp_script.rename(final_script)
+
+        for rid in run_ids:
+            db_run = self._store.get_run(rid)
+            if db_run is not None:
+                self._store.update_run_tags(rid, {**db_run.tags, "slurm_job_id": job_id})
+                self._store.update_run_status(rid, RunStatus.submitted)
+                prov = dict(db_run.provenance or {})
+                prov["slurm_job_id"] = job_id
+                prov["slurm_script"] = str(final_script)
+                self._store.update_run_provenance(rid, prov)
+
+        return job_id
+
+    def wait_for_completion(
+        self,
+        poll_interval: float = 30.0,
+        timeout: float | None = None,
+    ) -> dict[str, int]:
+        """Block until all runs in this sweep reach a terminal state.
+
+        Polls the catalogue database every *poll_interval* seconds and returns
+        once no run remains in ``pending``, ``submitted``, or ``running`` state.
+
+        Useful on the login node after ``slurm.submit_parameter_scan()``::
+
+            runs = sweep.plan(configs)
+            sweep.write_run_map(run_map_path, runs)
+            slurm.submit_parameter_scan(scan, ...)
+            sweep.wait_for_completion(poll_interval=60)
+            sweep.harvest()
+
+        Args:
+            poll_interval: seconds between database polls (default 30).
+            timeout:       raise ``TimeoutError`` after this many seconds if
+                           runs are still active.  ``None`` (default) waits
+                           forever.
+
+        Returns:
+            Dict with counts: ``{"completed": N, "failed": N, "harvested": N}``.
+        """
+        import time
+
+        active = (RunStatus.pending, RunStatus.submitted, RunStatus.running)
+        terminal = (RunStatus.completed, RunStatus.failed, RunStatus.harvested)
+        elapsed = 0.0
+
+        while True:
+            still_active = self._store.list_runs_by_status(self._id, *active)
+            if not still_active:
+                break
+            if timeout is not None and elapsed >= timeout:
+                raise TimeoutError(
+                    f"sweep.wait_for_completion: {len(still_active)} run(s) still active "
+                    f"after {timeout:.0f}s."
+                )
+            time.sleep(poll_interval)
+            elapsed += poll_interval
+
+        counts: dict[str, int] = {}
+        for status in terminal:
+            n = len(self._store.list_runs_by_status(self._id, status))
+            if n:
+                counts[status.value] = n
+        return counts
+
+    # ── Post-execution extraction ─────────────────────────────────────────
+
+    def _collect_observable_values(
+        self, run_id: int
+    ) -> list[tuple[str, Any]]:
+        """Read resources and call extractor functions for one run.
+
+        Pure compute — no writes to SQLite or HDF5. Safe to call from a
+        thread pool alongside other runs.
+        """
+        resources = self._store.list_resources_for_run(run_id)
+        by_name = {r.name: r for r in resources}
+        by_type: dict[str, list] = {}
+        for r in resources:
+            by_type.setdefault(r.resource_type, []).append(r)
+
+        results: list[tuple[str, Any]] = []
+        for ext in self._extractors:
+            res = by_name.get(ext.resource_name) or (
+                by_type.get(ext.resource_name, [None])[0]
+            )
+            if res is None:
+                continue
+            file_path = self._resource_store.get_path(res.file_hash)
+            if not file_path.exists():
+                continue
+            results.append((ext.observable, ext.fn(file_path)))
+        return results
+
+    def harvest(self, force: bool = False, workers: int = 1) -> int:
+        """Run registered extractors on all completed/submitted runs.
+
+        Skips runs that already have observable values unless force=True.
+        Returns the number of runs processed.
+
+        workers controls how many extractor functions run concurrently.
+        The default (workers=1) is sequential and safe on machines running
+        active simulations.  Increase only when the machine has spare CPU/IO
+        capacity — extractor functions on other runs will compete for the
+        same cores and disk bandwidth.
+
+        HDF5 and SQLite writes always happen on the calling thread regardless
+        of workers, so there is no data-corruption risk from parallelism.
+        """
+        statuses = (RunStatus.completed, RunStatus.submitted, RunStatus.harvested) if force \
+            else (RunStatus.completed, RunStatus.submitted)
+        runs = self._store.list_runs_by_status(self._id, *statuses)
+
+        eligible = []
+        for db_run in runs:
+            if not force and self._store.list_values_for_run(db_run.id):
+                continue
+            if not self._store.list_resources_for_run(db_run.id):
+                continue
+            eligible.append(db_run)
+
+        if not eligible:
+            return 0
+
+        if workers == 1 or len(eligible) == 1:
+            for db_run in eligible:
+                run_obj = Run(
+                    db_run.id, self._id, self._store, self._array_store,
+                    self._resource_store, self._extractors,
+                )
+                run_obj.extract_observables()
+                self._store.update_run_status(db_run.id, RunStatus.harvested)
+            return len(eligible)
+
+        # Parallel phase: run extractor functions across runs concurrently.
+        # Writes (SQLite + HDF5) are serialised below on the calling thread.
+        future_to_run = {}
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for db_run in eligible:
+                f = pool.submit(self._collect_observable_values, db_run.id)
+                future_to_run[f] = db_run
+
+        processed = 0
+        for future, db_run in future_to_run.items():
+            try:
+                results = future.result()
+            except Exception as exc:
+                print(
+                    f"Warning: extractor error for run {db_run.id}: {exc}",
+                    file=sys.stderr,
+                )
+                continue
+            run_obj = Run(
+                db_run.id, self._id, self._store, self._array_store,
+                self._resource_store, self._extractors,
+            )
+            for obs_name, value in results:
+                run_obj.record(obs_name, value)
+            self._store.update_run_status(db_run.id, RunStatus.harvested)
+            processed += 1
+        return processed
+
+
+class Catalogue:
+    """Entry point for a Sutra research catalogue rooted at a directory."""
+
+    def __init__(
+        self,
+        root_path: Path,
+        store: Store,
+        array_store: ArrayStore,
+        resource_store: ResourceStore,
+        catalogue_id: int,
+    ) -> None:
+        self.root_path = root_path
+        self._store = store
+        self._array_store = array_store
+        self._resource_store = resource_store
+        self._id = catalogue_id
+
+    @property
+    def id(self) -> int:
+        return self._id
+
+    @classmethod
+    def open(cls, path: str | Path, name: str | None = None) -> "Catalogue":
+        """Open (or create) a catalogue at the given directory."""
+        root = Path(path).resolve()
+        sutra_dir = root / _SUTRA_DIR
+        sutra_dir.mkdir(parents=True, exist_ok=True)
+
+        store = Store(sutra_dir / "catalogue.db")
+        array_store = ArrayStore(sutra_dir / "arrays.h5")
+        resource_store = ResourceStore(sutra_dir / "resources")
+
+        cat = store.get_catalogue_by_path(str(root))
+        if cat is None:
+            cat = store.create_catalogue(
+                name=name or root.name, description=None, root_path=str(root)
+            )
+        return cls(root, store, array_store, resource_store, cat.id)
+
+    def create_sweep(
+        self,
+        name: str,
+        parameters: dict[str, list],
+        observables: list[Observable],
+        description: str | None = None,
+        tags: dict | None = None,
+    ) -> Sweep:
+        """Declare a new parameter sweep with its observable quantities."""
+        sweep_db = self._store.create_sweep(
+            catalogue_id=self._id,
+            name=name,
+            description=description,
+            parameter_schema={k: list(v) for k, v in parameters.items()},
+            tags=tags or {},
+        )
+        for obs in observables:
+            self._store.create_observable(
+                sweep_id=sweep_db.id,
+                name=obs.name,
+                stage=obs.stage,
+                dtype=obs.dtype,
+                unit=obs.unit,
+                description=obs.description,
+            )
+        return Sweep(
+            sweep_db.id, self._store, self._array_store,
+            self._resource_store, catalogue_path=self.root_path,
+        )
+
+    def get_sweep(self, sweep_id: int) -> Sweep:
+        return Sweep(
+            sweep_id, self._store, self._array_store,
+            self._resource_store, catalogue_path=self.root_path,
+        )
+
+    def list_sweeps(self):
+        return self._store.list_sweeps(self._id)
+
+    # ── Lineage ───────────────────────────────────────────────────────────
+
+    def add_resource(
+        self,
+        name: str,
+        source_path: str | Path,
+        resource_type: str = "library",
+        mime_type: str | None = None,
+        metadata: dict | None = None,
+        copy: bool = True,
+        derived_from: list[int] | None = None,
+    ):
+        """Add a library resource — a file artifact not tied to any producing run.
+
+        Library resources are inputs that runs *consume* (call run.use_resource on the
+        returned resource.id). Pass derived_from to record this resource as derived
+        from existing parent resources (e.g., a mesh derived from a geometry).
+        """
+        src = Path(source_path)
+        if copy:
+            file_hash, rel_path, file_size = self._resource_store.store(src)
+            return self._store.create_resource(
+                run_id=None, name=name, resource_type=resource_type,
+                file_hash=file_hash, rel_path=rel_path, file_size=file_size,
+                mime_type=mime_type, metadata=metadata or {},
+                stored=True, abs_path=None,
+                derived_from=derived_from,
+            )
+        else:
+            file_hash, abs_str, file_size = self._resource_store.register(src)
+            return self._store.create_resource(
+                run_id=None, name=name, resource_type=resource_type,
+                file_hash=file_hash, rel_path="", file_size=file_size,
+                mime_type=mime_type, metadata=metadata or {},
+                stored=False, abs_path=abs_str,
+                derived_from=derived_from,
+            )
+
+    def lineage(
+        self,
+        kind: str | ArtifactKind,
+        id: int,
+        direction: str = "down",
+        max_depth: int = 50,
+        relations: list[str] | None = None,
+    ) -> list[dict]:
+        """Walk the lineage graph from an artifact.
+
+        kind is one of 'run', 'resource', 'observable_value', 'named_plot'.
+        direction='down' walks parent→child; 'up' walks child→parent.
+        Returns a flat list of dicts ordered by BFS depth.
+        """
+        k = ArtifactKind(kind) if isinstance(kind, str) else kind
+        return self._store.lineage(k, id, direction=direction,
+                                   max_depth=max_depth, relations=relations)
+
+    def list_stale(self, kinds: list[str] | None = None) -> list[dict]:
+        """List all stale artifacts in this catalogue."""
+        kind_enums = [ArtifactKind(k) for k in kinds] if kinds else None
+        return self._store.list_stale(self._id, kinds=kind_enums)
+
+    def mark_resource_stale(self, resource_id: int) -> int:
+        """Mark all artifacts downstream of a resource as stale.
+
+        Use when a library resource has been replaced or its meaning changed.
+        Returns the number of artifacts newly marked stale.
+        """
+        return self._store.propagate_staleness(ArtifactKind.resource, resource_id)
+
+    # ── Deletion ──────────────────────────────────────────────────────────
+
+    def delete_resource(self, resource_id: int) -> None:
+        """Delete a resource record. Deletes the stored file if no other runs reference it."""
+        fhash, should_delete = self._store.delete_resource(resource_id)
+        if should_delete and fhash:
+            self._resource_store.delete_file(fhash)
+
+    def delete_run(self, run_id: int) -> None:
+        """Delete a run and all its observable values and resources.
+
+        Stored resource files are deleted only when no other run references them.
+        Array observable data in the HDF5 store is also removed.
+        """
+        safe_hashes = self._store.delete_run(run_id)
+        self._array_store.delete_run(run_id)
+        for fhash in safe_hashes:
+            self._resource_store.delete_file(fhash)
+
+    def delete_sweep(self, sweep_id: int) -> None:
+        """Delete a sweep and all its runs, observables, values, and resources."""
+        run_ids, safe_hashes = self._store.delete_sweep(sweep_id)
+        for rid in run_ids:
+            self._array_store.delete_run(rid)
+        for fhash in safe_hashes:
+            self._resource_store.delete_file(fhash)
