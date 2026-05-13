@@ -17,8 +17,8 @@ def populated(db):
     """DB with one catalogue, one sweep, two observables, two runs."""
     cat = db.create_catalogue("test", None, "/tmp/test")
     sweep = db.create_sweep(cat.id, "sweep1", None, {"x": [1, 2]}, {})
-    obs_s = db.create_observable(sweep.id, "result.scalar", "result", "scalar", None, None)
-    obs_a = db.create_observable(sweep.id, "result.arr", "result", "array_1d", None, None)
+    obs_s = db.create_observable(cat.id, "result.scalar", "result", "scalar", None, None, sweep_id=sweep.id)
+    obs_a = db.create_observable(cat.id, "result.arr", "result", "array_1d", None, None, sweep_id=sweep.id)
     run1 = db.create_run(sweep.id, {"x": 1}, {})
     run2 = db.create_run(sweep.id, {"x": 2}, {})
     return dict(cat=cat, sweep=sweep, obs_s=obs_s, obs_a=obs_a, run1=run1, run2=run2)

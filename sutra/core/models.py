@@ -122,12 +122,30 @@ class Sweep(SQLModel, table=True):
 class Observable(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     uuid: str = Field(default_factory=_new_observable_uuid, index=True)
-    sweep_id: int = Field(foreign_key="sweep.id", index=True)
+    catalogue_id: int = Field(foreign_key="catalogue.id", index=True)
+    # NULL → catalogue-scoped (sweeps subscribe via SweepObservable).
+    # Non-null → sweep-local (legacy and one-off observables).
+    sweep_id: Optional[int] = Field(default=None, foreign_key="sweep.id", index=True)
     name: str
     stage: str = "result"
     dtype: ObservableDtype = Field(default=ObservableDtype.scalar)
     unit: Optional[str] = None
     description: Optional[str] = None
+    version: int = Field(default=1, index=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "catalogue_id", "sweep_id", "name", "version",
+            name="uq_observable_identity",
+        ),
+    )
+
+
+class SweepObservable(SQLModel, table=True):
+    __tablename__ = "sweep_observable"
+    sweep_id: int = Field(foreign_key="sweep.id", primary_key=True)
+    observable_id: int = Field(foreign_key="observable.id", primary_key=True)
+    required: bool = Field(default=False)
 
 
 class Run(SQLModel, table=True):

@@ -23,8 +23,8 @@ def populated(store, tmp_path):
     """Catalogue with one sweep, two observables, three runs, scalar values recorded."""
     cat = store.create_catalogue("test", None, str(tmp_path))
     sweep = store.create_sweep(cat.id, "Re_sweep", "desc", {"Re": [1e4, 1e5, 1e6]}, {})
-    obs_cd = store.create_observable(sweep.id, "result.Cd", "result", "scalar", "-", None)
-    obs_cl = store.create_observable(sweep.id, "result.Cl", "result", "scalar", "-", None)
+    obs_cd = store.create_observable(cat.id, "result.Cd", "result", "scalar", "-", None, sweep_id=sweep.id)
+    obs_cl = store.create_observable(cat.id, "result.Cl", "result", "scalar", "-", None, sweep_id=sweep.id)
 
     runs = []
     for Re, Cd, Cl in [(1e4, 0.01, 0.5), (1e5, 0.03, 1.2), (1e6, 0.05, 1.8)]:
@@ -291,7 +291,7 @@ class TestStoreDeleteRegression:
         cat = store.create_catalogue("c", None, str(tmp_path))
         sweep = store.create_sweep(cat.id, "s", None, {}, {})
         run = store.create_run(sweep.id, {}, {})
-        obs = store.create_observable(sweep.id, "v", "result", "scalar", None, None)
+        obs = store.create_observable(cat.id, "v", "result", "scalar", None, None, sweep_id=sweep.id)
         store.record_value(run.id, obs.id, 1.0, None)
 
         safe = store.delete_run(run.id)
@@ -306,7 +306,7 @@ class TestStoreDeleteRegression:
         """delete_sweep should leave no runs, observables, or the sweep itself."""
         cat = store.create_catalogue("c2", None, str(tmp_path))
         sweep = store.create_sweep(cat.id, "s2", None, {}, {})
-        obs = store.create_observable(sweep.id, "v", "result", "scalar", None, None)
+        obs = store.create_observable(cat.id, "v", "result", "scalar", None, None, sweep_id=sweep.id)
         run1 = store.create_run(sweep.id, {"x": 1}, {})
         run2 = store.create_run(sweep.id, {"x": 2}, {})
         store.record_value(run1.id, obs.id, 1.0, None)

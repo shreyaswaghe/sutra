@@ -907,15 +907,56 @@ class Catalogue:
             )
         return cls(root, store, array_store, resource_store, cat.id)
 
+    def declare_observables(self, observables: list[Observable]) -> None:
+        """Declare observables at catalogue scope. Idempotent — re-declaring the
+        same (name, version) is a no-op; re-declaring with a different dtype or
+        unit raises.
+        """
+        for obs in observables:
+            existing = self._store.get_catalogue_observable(self._id, obs.name)
+            if existing is not None:
+                if existing.dtype.value != obs.dtype:
+                    raise ValueError(
+                        f"Observable '{obs.name}' already declared with dtype "
+                        f"{existing.dtype.value!r}; cannot redeclare as {obs.dtype!r}. "
+                        "Bump the version to redefine."
+                    )
+                if existing.unit != obs.unit:
+                    raise ValueError(
+                        f"Observable '{obs.name}' already declared with unit "
+                        f"{existing.unit!r}; cannot redeclare as {obs.unit!r}. "
+                        "Bump the version to redefine."
+                    )
+                continue
+            self._store.create_observable(
+                catalogue_id=self._id,
+                sweep_id=None,
+                name=obs.name,
+                stage=obs.stage,
+                dtype=obs.dtype,
+                unit=obs.unit,
+                description=obs.description,
+            )
+
+    def list_observables(self) -> list:
+        """All catalogue-scoped observables in this catalogue."""
+        return self._store.list_catalogue_observables(self._id)
+
     def create_sweep(
         self,
         name: str,
         parameters: dict[str, list],
-        observables: list[Observable],
+        observables: list[Observable | str],
         description: str | None = None,
         tags: dict | None = None,
     ) -> Sweep:
-        """Declare a new parameter sweep with its observable quantities."""
+        """Declare a new parameter sweep with its observable quantities.
+
+        Each entry in `observables` is either:
+          - a string: references a catalogue-scoped observable by name. Auto-promoted
+            if not yet declared at catalogue scope (a soft warning when introspected).
+          - an Observable() instance: created as sweep-local (this sweep only).
+        """
         sweep_db = self._store.create_sweep(
             catalogue_id=self._id,
             name=name,
@@ -923,15 +964,28 @@ class Catalogue:
             parameter_schema={k: list(v) for k, v in parameters.items()},
             tags=tags or {},
         )
-        for obs in observables:
-            self._store.create_observable(
-                sweep_id=sweep_db.id,
-                name=obs.name,
-                stage=obs.stage,
-                dtype=obs.dtype,
-                unit=obs.unit,
-                description=obs.description,
-            )
+        for entry in observables:
+            if isinstance(entry, str):
+                # Catalogue-scoped reference: subscribe; auto-promote if unknown.
+                existing = self._store.get_catalogue_observable(self._id, entry)
+                if existing is None:
+                    existing = self._store.create_observable(
+                        catalogue_id=self._id, sweep_id=None,
+                        name=entry, stage="result", dtype="scalar",
+                        unit=None, description=None,
+                    )
+                self._store.subscribe_sweep_to_observable(sweep_db.id, existing.id)
+            else:
+                # Sweep-local Observable instance.
+                self._store.create_observable(
+                    catalogue_id=self._id,
+                    sweep_id=sweep_db.id,
+                    name=entry.name,
+                    stage=entry.stage,
+                    dtype=entry.dtype,
+                    unit=entry.unit,
+                    description=entry.description,
+                )
         return Sweep(
             sweep_db.id, self._store, self._array_store,
             self._resource_store, catalogue_path=self.root_path,

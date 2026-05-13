@@ -27,6 +27,7 @@ from .models import (
     Run,
     RunStatus,
     Sweep,
+    SweepObservable,
 )
 
 
@@ -86,6 +87,57 @@ class Store:
         # Backfill artifact_edge rows from pre-lineage data. Idempotent via the
         # unique constraint on (parent_kind, parent_id, child_kind, child_id, relation).
         self._backfill_lineage_edges()
+        # Phase 1: catalogue-scoped observables. Rebuild observable table to make
+        # sweep_id nullable, add catalogue_id + version, and a uniqueness constraint.
+        self._migrate_observable_table()
+
+    def _migrate_observable_table(self) -> None:
+        """Rebuild observable table for catalogue-scoped observables.
+
+        Adds catalogue_id (NOT NULL), makes sweep_id nullable, adds version
+        (default 1), adds UNIQUE(catalogue_id, sweep_id, name, version).
+        No-op if the table is already at the new schema or has just been freshly
+        created by SQLModel.metadata.create_all (in which case it already has
+        catalogue_id and version).
+        """
+        with self.engine.begin() as conn:
+            cols = {
+                row[1] for row in conn.execute(text("PRAGMA table_info(observable)")).fetchall()
+            }
+            if not cols:
+                return  # No observable table yet (shouldn't happen; create_all runs first)
+            if "catalogue_id" in cols and "version" in cols:
+                return  # Already on the new schema
+
+            conn.execute(text("PRAGMA foreign_keys = OFF"))
+            conn.execute(text("""
+                CREATE TABLE observable_new (
+                    id INTEGER PRIMARY KEY,
+                    uuid TEXT,
+                    catalogue_id INTEGER NOT NULL REFERENCES catalogue(id),
+                    sweep_id INTEGER REFERENCES sweep(id),
+                    name TEXT NOT NULL,
+                    stage TEXT NOT NULL DEFAULT 'result',
+                    dtype TEXT NOT NULL,
+                    unit TEXT,
+                    description TEXT,
+                    version INTEGER NOT NULL DEFAULT 1,
+                    UNIQUE(catalogue_id, sweep_id, name, version)
+                )
+            """))
+            conn.execute(text("""
+                INSERT INTO observable_new (id, uuid, catalogue_id, sweep_id, name, stage, dtype, unit, description, version)
+                SELECT o.id, o.uuid, s.catalogue_id, o.sweep_id, o.name, o.stage, o.dtype, o.unit, o.description, 1
+                FROM observable o
+                JOIN sweep s ON s.id = o.sweep_id
+            """))
+            conn.execute(text("DROP TABLE observable"))
+            conn.execute(text("ALTER TABLE observable_new RENAME TO observable"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_observable_uuid ON observable(uuid)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_observable_catalogue_id ON observable(catalogue_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_observable_sweep_id ON observable(sweep_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_observable_version ON observable(version)"))
+            conn.execute(text("PRAGMA foreign_keys = ON"))
 
     def _backfill_lineage_edges(self) -> None:
         with self.engine.begin() as conn:
@@ -209,20 +261,26 @@ class Store:
 
     def create_observable(
         self,
-        sweep_id: int,
+        catalogue_id: int,
         name: str,
         stage: str,
         dtype: str,
         unit: str | None,
         description: str | None,
+        sweep_id: int | None = None,
+        version: int = 1,
     ) -> Observable:
+        """Create an observable. sweep_id=None → catalogue-scoped (shared across sweeps).
+        sweep_id set → sweep-local (this sweep only)."""
         obs = Observable(
+            catalogue_id=catalogue_id,
             sweep_id=sweep_id,
             name=name,
             stage=stage,
             dtype=ObservableDtype(dtype),
             unit=unit,
             description=description,
+            version=version,
         )
         with self.session() as s:
             s.add(obs)
@@ -231,22 +289,120 @@ class Store:
             return _detach(obs)
 
     def list_observables(self, sweep_id: int) -> list[Observable]:
+        """Observables visible to a sweep: its own sweep-local plus any catalogue-scoped
+        observables it has subscribed to via SweepObservable."""
+        with self.session() as s:
+            local = list(s.exec(
+                select(Observable).where(Observable.sweep_id == sweep_id).order_by(Observable.id)
+            ))
+            subscribed = list(s.exec(
+                select(Observable)
+                .join(SweepObservable, SweepObservable.observable_id == Observable.id)
+                .where(SweepObservable.sweep_id == sweep_id)
+                .order_by(Observable.id)
+            ))
+            seen: set[int] = set()
+            out: list[Observable] = []
+            for row in local + subscribed:
+                if row.id in seen:
+                    continue
+                seen.add(row.id)
+                out.append(_detach(row))
+            return out
+
+    def list_catalogue_observables(self, catalogue_id: int) -> list[Observable]:
+        """All catalogue-scoped observables (sweep_id IS NULL) in this catalogue."""
         with self.session() as s:
             return [
                 _detach(r)
                 for r in s.exec(
-                    select(Observable).where(Observable.sweep_id == sweep_id).order_by(Observable.id)
+                    select(Observable)
+                    .where(
+                        Observable.catalogue_id == catalogue_id,
+                        col(Observable.sweep_id).is_(None),
+                    )
+                    .order_by(Observable.id)
                 )
             ]
 
-    def get_observable_by_name(self, sweep_id: int, name: str) -> Observable | None:
+    def get_catalogue_observable(
+        self, catalogue_id: int, name: str, version: int | None = None,
+    ) -> Observable | None:
+        """Catalogue-scoped lookup; latest version if not specified."""
         with self.session() as s:
-            row = s.exec(
-                select(Observable).where(
-                    Observable.sweep_id == sweep_id, Observable.name == name
+            q = select(Observable).where(
+                Observable.catalogue_id == catalogue_id,
+                col(Observable.sweep_id).is_(None),
+                Observable.name == name,
+            )
+            if version is None:
+                q = q.order_by(col(Observable.version).desc())
+            else:
+                q = q.where(Observable.version == version)
+            row = s.exec(q).first()
+            return _detach(row) if row else None
+
+    def get_observable_by_name(
+        self, sweep_id: int, name: str, version: int | None = None,
+    ) -> Observable | None:
+        """Resolve an observable name visible to a sweep.
+
+        Lookup order:
+          1. Sweep-local with this name (latest version)
+          2. Catalogue-scoped subscribed via SweepObservable (latest version)
+        """
+        with self.session() as s:
+            sweep = s.get(Sweep, sweep_id)
+            if sweep is None:
+                return None
+
+            local_q = select(Observable).where(
+                Observable.sweep_id == sweep_id, Observable.name == name,
+            )
+            if version is None:
+                local_q = local_q.order_by(col(Observable.version).desc())
+            else:
+                local_q = local_q.where(Observable.version == version)
+            local = s.exec(local_q).first()
+            if local is not None:
+                return _detach(local)
+
+            sub_q = (
+                select(Observable)
+                .join(SweepObservable, SweepObservable.observable_id == Observable.id)
+                .where(
+                    SweepObservable.sweep_id == sweep_id,
+                    Observable.name == name,
+                )
+            )
+            if version is None:
+                sub_q = sub_q.order_by(col(Observable.version).desc())
+            else:
+                sub_q = sub_q.where(Observable.version == version)
+            sub = s.exec(sub_q).first()
+            return _detach(sub) if sub else None
+
+    def subscribe_sweep_to_observable(
+        self, sweep_id: int, observable_id: int, required: bool = False,
+    ) -> None:
+        """Idempotent. Subscribes a sweep to a catalogue-scoped observable."""
+        with self.session() as s:
+            existing = s.exec(
+                select(SweepObservable).where(
+                    SweepObservable.sweep_id == sweep_id,
+                    SweepObservable.observable_id == observable_id,
                 )
             ).first()
-            return _detach(row) if row else None
+            if existing is not None:
+                if existing.required != required and required:
+                    existing.required = True
+                    s.add(existing)
+                    s.commit()
+                return
+            s.add(SweepObservable(
+                sweep_id=sweep_id, observable_id=observable_id, required=required,
+            ))
+            s.commit()
 
     # ── Run ────────────────────────────────────────────────────────────────
 

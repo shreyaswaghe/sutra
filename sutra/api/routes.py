@@ -109,6 +109,7 @@ def create_sweep(req: CreateSweepRequest):
     )
     for obs in req.observables:
         _store.create_observable(
+            catalogue_id=req.catalogue_id,
             sweep_id=sweep.id,
             name=obs.name,
             stage=obs.stage,
