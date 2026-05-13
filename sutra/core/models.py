@@ -81,6 +81,7 @@ class ObservableDtype(str, Enum):
     array_2d = "array_2d"
     array_3d = "array_3d"
     image = "image"
+    image_set = "image_set"
     video = "video"
 
 

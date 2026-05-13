@@ -230,6 +230,36 @@ class Run:
             )
             self._store.record_value(self._id, obs.id, None, None, resource_id=res.id)
 
+        elif obs.dtype == ObservableDtype.image_set:
+            if not isinstance(value, (list, tuple)):
+                raise TypeError(
+                    f"image_set observable expects a list, got {type(value).__name__}"
+                )
+            # Create the value row first so we can attach frames to it.
+            obs_value = self._store.record_value(
+                self._id, obs.id, None, None, resource_id=None,
+            )
+            members: list[tuple[int, str | None]] = []
+            for i, frame in enumerate(value):
+                if isinstance(frame, tuple) and len(frame) == 2:
+                    img, label = frame
+                else:
+                    img, label = frame, None
+                png = _encode_image(img)
+                fhash, rel, size = self._resource_store.store_bytes(png)
+                res = self._store.create_resource(
+                    run_id=self._id,
+                    name=f"{observable_name}.{i:04d}.png",
+                    resource_type="_observable_image_set",
+                    file_hash=fhash, rel_path=rel, file_size=size,
+                    mime_type="image/png",
+                    metadata={"observable": observable_name, "index": i, "label": label},
+                )
+                members.append((res.id, label))
+            self._store.create_image_set_members(
+                obs_value_id=obs_value.id, members=members,
+            )
+
         elif obs.dtype == ObservableDtype.video:
             if isinstance(value, Path):
                 fhash, rel, size = self._resource_store.store(value)
