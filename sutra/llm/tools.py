@@ -189,6 +189,92 @@ TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_studies",
+            "description": (
+                "List all studies in the catalogue. A study is a label that groups "
+                "related sweeps for cross-sweep rollup. Use to answer 'what campaigns "
+                "are there?' or before drilling into a specific study with get_study."
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_study",
+            "description": (
+                "Show a study's member sweeps and per-observable aggregate statistics "
+                "(min, max, mean, n) across all member runs. Use to compare campaign-level "
+                "outcomes without iterating runs individually."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "study_uuid": {
+                        "type": "string",
+                        "description": "Study UUID (e.g. study-abc123) from list_studies.",
+                    },
+                },
+                "required": ["study_uuid"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "lineage_query",
+            "description": (
+                "Walk the lineage graph from any artifact. Returns the chain of "
+                "upstream parents or downstream children — useful for 'what depends on this run?' "
+                "or 'what input resources fed this output?'. The kind is inferred from "
+                "the UUID prefix (run-, resource-, obsval-, nplot-)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "uuid": {
+                        "type": "string",
+                        "description": "Artifact UUID (prefix tells us the kind).",
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": ["up", "down"],
+                        "description": "'up' = walk parents; 'down' = walk children.",
+                    },
+                    "max_depth": {
+                        "type": "integer",
+                        "description": "Maximum traversal depth. Default 10.",
+                    },
+                },
+                "required": ["uuid", "direction"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_stale",
+            "description": (
+                "List artifacts flagged as stale in this catalogue. A run / observable / "
+                "named_plot is stale when an upstream resource it depends on was replaced "
+                "or its inputs changed. Use to triage what needs re-running or re-harvesting."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["run", "observable_value", "named_plot"],
+                        "description": "Optional. Filter to one artifact kind.",
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
 ]
 
 
@@ -525,3 +611,129 @@ class ToolHandler:
             return "No matching runs."
 
         return df.to_string()
+
+    # ── list_studies ───────────────────────────────────────────────────────
+
+    def _tool_list_studies(self) -> str:
+        studies = self._store.list_studies(self._catalogue_id)
+        if not studies:
+            return "No studies found."
+        lines = []
+        for st in studies:
+            n_sweeps = len(self._store.list_sweeps_in_study(st.id))
+            desc = st.description or ""
+            lines.append(f"{st.uuid}  {st.name}  ({n_sweeps} sweeps)  {desc}")
+        return "\n".join(lines)
+
+    # ── get_study ──────────────────────────────────────────────────────────
+
+    def _tool_get_study(self, study_uuid: str) -> str:
+        from ..sdk import Study
+
+        st = self._store.get_study_by_uuid(study_uuid)
+        if st is None:
+            return f"Study '{study_uuid}' not found."
+
+        study_obj = Study(st.id, self._store)
+        sweeps = study_obj.list_sweeps()
+        stats = study_obj.aggregate_stats()
+
+        lines = [f"{st.name}  ({st.uuid})"]
+        if st.description:
+            lines.append(st.description)
+        lines.append("")
+        lines.append(f"Sweeps ({len(sweeps)}):")
+        for sw in sweeps:
+            n_runs = len(self._store.list_runs(sw.id))
+            lines.append(f"  {sw.uuid}  {sw.name}  ({n_runs} runs)")
+        if stats:
+            lines.append("")
+            lines.append("Aggregate stats (catalogue-scoped scalars):")
+            for name, s in stats.items():
+                lines.append(
+                    f"  {name}: n={s['n']} min={s['min']:.4g} "
+                    f"max={s['max']:.4g} mean={s['mean']:.4g}"
+                )
+        return "\n".join(lines)
+
+    # ── lineage_query ──────────────────────────────────────────────────────
+
+    _UUID_KIND_MAP = {
+        "run-":      "run",
+        "resource-": "resource",
+        "obsval-":   "observable_value",
+        "nplot-":    "named_plot",
+    }
+
+    def _resolve_artifact(self, uuid: str) -> tuple[str, int]:
+        kind = None
+        for prefix, k in self._UUID_KIND_MAP.items():
+            if uuid.startswith(prefix):
+                kind = k
+                break
+        if kind is None:
+            raise ValueError(
+                f"UUID {uuid!r} has no recognized prefix. "
+                "Expected run-, resource-, obsval-, or nplot-."
+            )
+        if kind == "run":
+            row = self._store.get_run_by_uuid(uuid)
+        elif kind == "resource":
+            row = self._store.get_resource_by_uuid(uuid)
+        elif kind == "named_plot":
+            row = self._store.get_named_plot(uuid)
+        else:
+            from sqlmodel import select
+            from ..core.models import ObservableValue
+            with self._store.session() as s:
+                row = s.exec(select(ObservableValue).where(ObservableValue.uuid == uuid)).first()
+        if row is None:
+            raise ValueError(f"{kind} {uuid} not found")
+        return kind, row.id
+
+    def _tool_lineage_query(
+        self, uuid: str, direction: str, max_depth: int | None = None,
+    ) -> str:
+        from ..core.models import ArtifactKind
+
+        kind, art_id = self._resolve_artifact(uuid)
+        rows = self._store.lineage(
+            ArtifactKind(kind), art_id,
+            direction=direction,
+            max_depth=max_depth or 10,
+        )
+        if not rows:
+            return f"{kind} {uuid}: no {direction}stream artifacts."
+        lines = [f"{kind} {uuid} ({direction}stream, depth ≤ {max_depth or 10}):"]
+        for r in rows:
+            line = (
+                "  " * r["depth"]
+                + f"{r['kind']:>18} #{r['id']}  ({r['relation']})"
+            )
+            if r.get("name"):
+                line += f"  name={r['name']}"
+            lines.append(line)
+        return "\n".join(lines)
+
+    # ── list_stale ─────────────────────────────────────────────────────────
+
+    def _tool_list_stale(self, kind: str | None = None) -> str:
+        kinds = [kind] if kind else None
+        rows = self._store.list_stale(
+            self._catalogue_id,
+            kinds=[
+                __import__("sutra.core.models", fromlist=["ArtifactKind"]).ArtifactKind(k)
+                for k in kinds
+            ] if kinds else None,
+        )
+        if not rows:
+            return "No stale artifacts."
+        by_kind: dict[str, list[dict]] = {}
+        for r in rows:
+            by_kind.setdefault(r["kind"], []).append(r)
+        lines = []
+        for k, items in by_kind.items():
+            lines.append(f"{k} ({len(items)} stale):")
+            for it in items:
+                lines.append(f"  {it['uuid']}")
+        return "\n".join(lines)

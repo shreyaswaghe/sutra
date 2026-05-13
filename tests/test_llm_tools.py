@@ -316,3 +316,77 @@ class TestStoreDeleteRegression:
         assert store.get_sweep(sweep.id) is None
         assert store.list_observables(sweep.id) == []
         assert store.get_run(run1.id) is None
+
+
+# ── Phase 2 tools: studies, lineage, staleness ──────────────────────────────
+
+class TestStudyTools:
+    def test_list_studies_empty(self, handler):
+        assert "No studies" in handler.dispatch("list_studies", {})
+
+    def test_list_studies(self, handler, store, populated):
+        st = store.create_study(populated["cat"].id, "campaign A")
+        store.add_sweep_to_study(st.id, populated["sweep"].id)
+        out = handler.dispatch("list_studies", {})
+        assert "campaign A" in out
+        assert st.uuid in out
+        assert "1 sweeps" in out
+
+    def test_get_study_includes_aggregate_stats(self, handler, store, populated):
+        st = store.create_study(populated["cat"].id, "campaign A")
+        store.add_sweep_to_study(st.id, populated["sweep"].id)
+        out = handler.dispatch("get_study", {"study_uuid": st.uuid})
+        assert "campaign A" in out
+        assert populated["sweep"].uuid in out
+        # Aggregate stats should include both scalars from the populated sweep
+        assert "result.Cd" in out
+        assert "result.Cl" in out
+
+    def test_get_study_missing(self, handler):
+        out = handler.dispatch("get_study", {"study_uuid": "study-does-not-exist"})
+        assert "not found" in out
+
+
+class TestLineageTools:
+    def test_lineage_query_unknown_prefix(self, handler):
+        out = handler.dispatch("lineage_query", {"uuid": "bad-xxx", "direction": "down"})
+        assert "no recognized prefix" in out.lower() or "tool error" in out.lower()
+
+    def test_lineage_query_missing_artifact(self, handler):
+        out = handler.dispatch(
+            "lineage_query", {"uuid": "run-nonexistent", "direction": "down"}
+        )
+        assert "not found" in out.lower() or "tool error" in out.lower()
+
+    def test_lineage_query_run_down(self, handler, store, populated):
+        from sutra.core.models import ArtifactKind, EDGE_PRODUCED
+        # Manually wire a produced edge so there's something to walk
+        store.add_edge(
+            ArtifactKind.run, populated["runs"][0].id,
+            ArtifactKind.observable_value, 1,
+            EDGE_PRODUCED,
+        )
+        out = handler.dispatch(
+            "lineage_query",
+            {"uuid": populated["runs"][0].uuid, "direction": "down"},
+        )
+        assert "observable_value" in out
+
+
+class TestStaleTools:
+    def test_list_stale_empty(self, handler):
+        assert "No stale" in handler.dispatch("list_stale", {})
+
+    def test_list_stale_after_marking(self, handler, store, populated):
+        from sutra.core.models import ArtifactKind
+        store.mark_stale(ArtifactKind.run, populated["runs"][0].id, True)
+        out = handler.dispatch("list_stale", {})
+        assert "run" in out
+        assert populated["runs"][0].uuid in out
+
+    def test_list_stale_kind_filter(self, handler, store, populated):
+        from sutra.core.models import ArtifactKind
+        store.mark_stale(ArtifactKind.run, populated["runs"][0].id, True)
+        # Filter to a kind with no stale entries → "No stale"
+        out = handler.dispatch("list_stale", {"kind": "named_plot"})
+        assert "No stale" in out
