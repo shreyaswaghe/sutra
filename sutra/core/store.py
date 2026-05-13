@@ -348,8 +348,12 @@ class Store:
         """Resolve an observable name visible to a sweep.
 
         Lookup order:
-          1. Sweep-local with this name (latest version)
-          2. Catalogue-scoped subscribed via SweepObservable (latest version)
+          1. Sweep-local row with this name (sweep_id matches).
+          2. Catalogue-scoped row with this name in the same catalogue, when the
+             sweep has subscribed to *any* version of this name. Subscription
+             grants access to all versions of the name.
+
+        version=None picks the latest; an integer picks that specific version.
         """
         with self.session() as s:
             sweep = s.get(Sweep, sweep_id)
@@ -367,20 +371,31 @@ class Store:
             if local is not None:
                 return _detach(local)
 
-            sub_q = (
-                select(Observable)
+            # Check if this sweep is subscribed to any version of this name.
+            subscribed = s.exec(
+                select(Observable.id)
                 .join(SweepObservable, SweepObservable.observable_id == Observable.id)
                 .where(
                     SweepObservable.sweep_id == sweep_id,
                     Observable.name == name,
+                    Observable.catalogue_id == sweep.catalogue_id,
                 )
+                .limit(1)
+            ).first()
+            if subscribed is None:
+                return None
+
+            cat_q = select(Observable).where(
+                Observable.catalogue_id == sweep.catalogue_id,
+                col(Observable.sweep_id).is_(None),
+                Observable.name == name,
             )
             if version is None:
-                sub_q = sub_q.order_by(col(Observable.version).desc())
+                cat_q = cat_q.order_by(col(Observable.version).desc())
             else:
-                sub_q = sub_q.where(Observable.version == version)
-            sub = s.exec(sub_q).first()
-            return _detach(sub) if sub else None
+                cat_q = cat_q.where(Observable.version == version)
+            row = s.exec(cat_q).first()
+            return _detach(row) if row else None
 
     def subscribe_sweep_to_observable(
         self, sweep_id: int, observable_id: int, required: bool = False,

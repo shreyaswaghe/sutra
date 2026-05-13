@@ -99,6 +99,7 @@ class Observable:
     unit: str | None = None
     description: str | None = None
     stage: str = "result"
+    version: int = 1
 
 
 @dataclass
@@ -192,13 +193,21 @@ class Run:
         run = self._store.get_run(self._id)
         return run.parameters if run else {}
 
-    def record(self, observable_name: str, value: Any) -> None:
-        """Record a value for a declared observable."""
-        obs = self._store.get_observable_by_name(self._sweep_id, observable_name)
+    def record(self, observable_name: str, value: Any, version: int | None = None) -> None:
+        """Record a value for a declared observable.
+
+        version=None (default) picks the latest declared version of the name.
+        Pass an explicit integer to record against a specific older version.
+        """
+        obs = self._store.get_observable_by_name(
+            self._sweep_id, observable_name, version=version,
+        )
         if obs is None:
+            v_hint = f" (version={version})" if version is not None else ""
             raise ValueError(
-                f"Observable '{observable_name}' not declared for sweep {self._sweep_id}. "
-                "Declare it in create_sweep() before recording."
+                f"Observable '{observable_name}'{v_hint} not declared for sweep "
+                f"{self._sweep_id}. Declare it via cat.declare_observables() or "
+                "as part of create_sweep() before recording."
             )
         if obs.dtype == ObservableDtype.scalar:
             self._store.record_value(self._id, obs.id, float(value), None)
@@ -908,26 +917,34 @@ class Catalogue:
         return cls(root, store, array_store, resource_store, cat.id)
 
     def declare_observables(self, observables: list[Observable]) -> None:
-        """Declare observables at catalogue scope. Idempotent — re-declaring the
-        same (name, version) is a no-op; re-declaring with a different dtype or
-        unit raises.
+        """Declare observables at catalogue scope.
+
+        Versioning:
+          - Default version=1. If a same-named observable already exists at the
+            requested version with the same dtype, it's a no-op (idempotent).
+          - dtype mismatch at the same version raises — bump the version to redefine.
+          - unit may change across versions (warned about in the UI later).
+          - A higher version creates a new row; older versions stay queryable.
         """
         for obs in observables:
-            existing = self._store.get_catalogue_observable(self._id, obs.name)
+            existing = self._store.get_catalogue_observable(
+                self._id, obs.name, version=obs.version,
+            )
             if existing is not None:
                 if existing.dtype.value != obs.dtype:
                     raise ValueError(
-                        f"Observable '{obs.name}' already declared with dtype "
-                        f"{existing.dtype.value!r}; cannot redeclare as {obs.dtype!r}. "
-                        "Bump the version to redefine."
+                        f"Observable '{obs.name}' v{obs.version} already declared "
+                        f"with dtype {existing.dtype.value!r}; cannot redeclare as "
+                        f"{obs.dtype!r}. Bump the version to redefine."
                     )
                 if existing.unit != obs.unit:
                     raise ValueError(
-                        f"Observable '{obs.name}' already declared with unit "
-                        f"{existing.unit!r}; cannot redeclare as {obs.unit!r}. "
-                        "Bump the version to redefine."
+                        f"Observable '{obs.name}' v{obs.version} already declared "
+                        f"with unit {existing.unit!r}; cannot redeclare as "
+                        f"{obs.unit!r}. Bump the version to change units."
                     )
                 continue
+            # New version (or first-ever declaration) for this name.
             self._store.create_observable(
                 catalogue_id=self._id,
                 sweep_id=None,
@@ -936,6 +953,7 @@ class Catalogue:
                 dtype=obs.dtype,
                 unit=obs.unit,
                 description=obs.description,
+                version=obs.version,
             )
 
     def list_observables(self) -> list:
