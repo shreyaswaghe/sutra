@@ -858,6 +858,118 @@ def submit(path: str, sweep_id: int, user_script: str, show: bool) -> None:
         click.echo(f"Submitted Slurm job array: {result}")
 
 
+# ── lineage / stale ─────────────────────────────────────────────────────────
+
+_UUID_PREFIX_TO_KIND = {
+    "run-":      "run",
+    "resource-": "resource",
+    "obsval-":   "observable_value",
+    "nplot-":    "named_plot",
+}
+
+
+def _kind_from_uuid(uid: str) -> str:
+    for prefix, kind in _UUID_PREFIX_TO_KIND.items():
+        if uid.startswith(prefix):
+            return kind
+    raise click.ClickException(
+        f"UUID {uid!r} has no recognized prefix. "
+        f"Expected one of: {', '.join(_UUID_PREFIX_TO_KIND)}"
+    )
+
+
+def _resolve_artifact(store, kind: str, uid: str) -> int:
+    if kind == "run":
+        row = store.get_run_by_uuid(uid)
+    elif kind == "resource":
+        row = store.get_resource_by_uuid(uid)
+    elif kind == "observable_value":
+        # No dedicated by-uuid lookup; fall back to a small scan.
+        from sqlmodel import select
+        from .core.models import ObservableValue
+        with store.session() as s:
+            row = s.exec(select(ObservableValue).where(ObservableValue.uuid == uid)).first()
+    elif kind == "named_plot":
+        row = store.get_named_plot(uid)
+    else:
+        raise click.ClickException(f"Unknown kind: {kind}")
+    if row is None:
+        raise click.ClickException(f"{kind} {uid} not found")
+    return row.id
+
+
+@main.command()
+@click.argument("path", default=".", metavar="CATALOGUE_PATH")
+@click.argument("uid", metavar="UUID")
+@click.option("--depth", type=int, default=10, show_default=True,
+              help="Maximum traversal depth.")
+def lineage(path: str, uid: str, depth: int) -> None:
+    """Show the lineage graph for a run, resource, observable value, or plot.
+
+    \b
+        sutra lineage ./my_cat run-abc123
+        sutra lineage ./my_cat resource-mesh-001
+    """
+    from .sdk import Catalogue
+
+    cat = Catalogue.open(path)
+    kind = _kind_from_uuid(uid)
+    artifact_id = _resolve_artifact(cat._store, kind, uid)
+
+    click.echo(f"{kind} {uid} (id={artifact_id})")
+    click.echo()
+
+    up = cat.lineage(kind, artifact_id, direction="up", max_depth=depth)
+    down = cat.lineage(kind, artifact_id, direction="down", max_depth=depth)
+
+    click.echo(f"Upstream ({len(up)}):")
+    for r in up:
+        bullet = "  " * r["depth"] + f"↑ {r['kind']:>18} #{r['id']}  ({r['relation']})"
+        if r.get("name"):
+            bullet += f"  name={r['name']}"
+        click.echo(bullet)
+    if not up:
+        click.echo("  (none)")
+    click.echo()
+
+    click.echo(f"Downstream ({len(down)}):")
+    for r in down:
+        bullet = "  " * r["depth"] + f"↓ {r['kind']:>18} #{r['id']}  ({r['relation']})"
+        if r.get("name"):
+            bullet += f"  name={r['name']}"
+        click.echo(bullet)
+    if not down:
+        click.echo("  (none)")
+
+
+@main.command()
+@click.argument("path", default=".", metavar="CATALOGUE_PATH")
+@click.option("--kind", "kinds", multiple=True,
+              type=click.Choice(["run", "observable_value", "named_plot"]),
+              help="Filter to these artifact kinds. Default: all.")
+def stale(path: str, kinds: tuple[str, ...]) -> None:
+    """List stale artifacts in the catalogue.
+
+    \b
+        sutra stale ./my_cat
+        sutra stale ./my_cat --kind run --kind observable_value
+    """
+    from .sdk import Catalogue
+
+    cat = Catalogue.open(path)
+    rows = cat.list_stale(kinds=list(kinds) if kinds else None)
+    if not rows:
+        click.echo("(no stale artifacts)")
+        return
+    by_kind: dict[str, list[dict]] = {}
+    for r in rows:
+        by_kind.setdefault(r["kind"], []).append(r)
+    for kind, items in by_kind.items():
+        click.echo(f"{kind} ({len(items)} stale):")
+        for it in items:
+            click.echo(f"  {it['uuid']}")
+
+
 # ── studies ─────────────────────────────────────────────────────────────────
 
 @main.group()
