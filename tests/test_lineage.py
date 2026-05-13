@@ -313,3 +313,49 @@ def test_clear_staleness(cat):
     assert any(s["id"] == run_id for s in cat.list_stale(kinds=["run"]))
     cat._store.clear_staleness(ArtifactKind.run, run_id)
     assert not any(s["id"] == run_id for s in cat.list_stale(kinds=["run"]))
+
+
+# ── replace_resource ──────────────────────────────────────────────────────────
+
+def test_replace_resource_changes_hash_and_propagates_stale(cat, file_a, file_b):
+    cfg = cat.add_resource("config", file_a, resource_type="config")
+    sweep = cat.create_sweep(
+        "s", {"x": [1]}, [Observable("result.y", dtype="scalar")],
+    )
+    with sweep.run(allow_dirty=True, x=1) as run:
+        run.use_resource(cfg.id, role="input")
+        run.record("result.y", 1.0)
+
+    result = cat.replace_resource(cfg.id, file_b)
+
+    # Hash updated to the new file's content
+    assert result["old_hash"] != result["new_hash"]
+    assert result["new_hash"] == cat._store.get_resource(cfg.id).file_hash
+
+    # The downstream run flagged stale (file_b conceptually changed the inputs)
+    assert result["stale_artifacts"] >= 1
+    stale = cat.list_stale()
+    assert any(s["kind"] == "run" for s in stale)
+
+
+def test_replace_resource_preserves_identity_and_edges(cat, file_a, file_b):
+    cfg = cat.add_resource("config", file_a)
+    sweep = cat.create_sweep(
+        "s", {"x": [1]}, [Observable("result.y", dtype="scalar")],
+    )
+    with sweep.run(allow_dirty=True, x=1) as run:
+        run.use_resource(cfg.id)
+        run_id = run.id
+
+    edges_before = cat._store.list_outgoing_edges(ArtifactKind.resource, cfg.id)
+    cat.replace_resource(cfg.id, file_b)
+    edges_after = cat._store.list_outgoing_edges(ArtifactKind.resource, cfg.id)
+
+    # Same edges, same resource id — only the file content changed
+    assert {e.id for e in edges_before} == {e.id for e in edges_after}
+    assert cat._store.get_resource(cfg.id).id == cfg.id
+
+
+def test_replace_resource_missing_raises(cat, file_a):
+    with pytest.raises(ValueError, match="not found"):
+        cat.replace_resource(99999, file_a)

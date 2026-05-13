@@ -765,6 +765,26 @@ class Store:
             rows = s.exec(select(Resource).where(Resource.file_hash == file_hash)).all()
             return [r.run_id for r in rows if r.run_id is not None]
 
+    def update_resource_file(
+        self, resource_id: int, *,
+        file_hash: str, rel_path: str, file_size: int,
+        stored: bool = True, abs_path: str | None = None,
+    ) -> Resource | None:
+        """Replace the file backing a resource. Identity (id, name, type) is preserved."""
+        with self.session() as s:
+            row = s.get(Resource, resource_id)
+            if row is None:
+                return None
+            row.file_hash = file_hash
+            row.rel_path = rel_path
+            row.file_size = file_size
+            row.stored = stored
+            row.abs_path = abs_path
+            s.add(row)
+            s.commit()
+            s.refresh(row)
+            return _detach(row)
+
     # ── Lineage ───────────────────────────────────────────────────────────
 
     def add_edge(

@@ -1216,6 +1216,54 @@ class Catalogue:
         """
         return self._store.propagate_staleness(ArtifactKind.resource, resource_id)
 
+    def replace_resource(
+        self, resource_id: int, new_path: str | Path,
+        *, copy: bool = True,
+    ) -> dict:
+        """Replace the file backing a resource. Returns the count of newly stale
+        downstream artifacts.
+
+        The resource's identity (id, name, type, edges) is preserved. Only
+        file_hash / rel_path / file_size are updated. All downstream artifacts
+        (anything reachable via the lineage graph) are flagged as stale.
+
+        The old file is removed from disk if no other resource references it.
+        """
+        existing = self._store.get_resource(resource_id)
+        if existing is None:
+            raise ValueError(f"Resource {resource_id} not found")
+        old_hash = existing.file_hash
+
+        src = Path(new_path)
+        if copy:
+            new_hash, new_rel, new_size = self._resource_store.store(src)
+            updated = self._store.update_resource_file(
+                resource_id, file_hash=new_hash, rel_path=new_rel,
+                file_size=new_size, stored=True, abs_path=None,
+            )
+        else:
+            new_hash, abs_str, new_size = self._resource_store.register(src)
+            updated = self._store.update_resource_file(
+                resource_id, file_hash=new_hash, rel_path="",
+                file_size=new_size, stored=False, abs_path=abs_str,
+            )
+
+        n_stale = self._store.propagate_staleness(ArtifactKind.resource, resource_id)
+
+        # Clean up the old file if no other resource references it.
+        if old_hash != new_hash and existing.stored:
+            other = self._store.get_resource_by_hash(old_hash)
+            if other is None:
+                self._resource_store.delete_file(old_hash)
+
+        return {
+            "resource_id": resource_id,
+            "old_hash": old_hash,
+            "new_hash": new_hash,
+            "stale_artifacts": n_stale,
+            "updated": updated,
+        }
+
     # ── Deletion ──────────────────────────────────────────────────────────
 
     def delete_resource(self, resource_id: int) -> None:
