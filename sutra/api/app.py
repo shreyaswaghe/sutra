@@ -4,12 +4,18 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.wsgi import WSGIMiddleware
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.requests import Request
 
 from ..core.array_store import ArrayStore
 from ..core.events import EventBus
 from ..core.resource_store import ResourceStore
 from ..core.store import Store
 from .routes import init_stores, router
+
+# Built React bundle (produced by `bun run build` in sutra/web/)
+_WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
 
 
 def create_app(catalogue_path: str | Path) -> FastAPI:
@@ -32,10 +38,44 @@ def create_app(catalogue_path: str | Path) -> FastAPI:
     app = FastAPI(title="Sutra", description="Research catalogue API")
     app.include_router(router, prefix="/api")
 
-    # Mount Dash UI as a WSGI sub-app at root (FastAPI routes take priority)
+    # Legacy Dash UI mounted at /legacy/ during the React port. Will be removed
+    # at the end of Phase 3 (see plans/master_roadmap.md).
     from ..ui.app import create_dash_app
 
     dash_app = create_dash_app(store, array_store, cat.id, resource_store=resource_store)
-    app.mount("/", WSGIMiddleware(dash_app.server))
+    app.mount("/legacy", WSGIMiddleware(dash_app.server))
+
+    _mount_react_bundle(app)
 
     return app
+
+
+def _mount_react_bundle(app: FastAPI) -> None:
+    index_html = _WEB_DIST / "index.html"
+    assets_dir = _WEB_DIST / "assets"
+
+    if not index_html.exists():
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def _missing_bundle(full_path: str) -> PlainTextResponse:
+            return PlainTextResponse(
+                "Web bundle not built.\n\n"
+                "Run:\n"
+                "    cd sutra/web && bun install && bun run build\n\n"
+                "Or run the dev server in a separate terminal:\n"
+                "    cd sutra/web && bun dev\n"
+                "and visit http://127.0.0.1:5173",
+                status_code=503,
+            )
+        return
+
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="web-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def _spa_fallback(request: Request, full_path: str) -> FileResponse:
+        # Try to serve a real file in dist/ (favicon, manifest, etc.); otherwise
+        # return index.html so the React router can handle the path client-side.
+        candidate = _WEB_DIST / full_path
+        if full_path and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(index_html)

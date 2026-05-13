@@ -1,0 +1,19 @@
+node_modules
+dist
+dist-ssr
+*.local
+.env*
+
+# Intermediate OpenAPI schema dump (api-types.ts is the committed artifact)
+openapi.json
+
+# TypeScript incremental build cache
+*.tsbuildinfo
+
+# Editor
+.vscode
+.idea
+.DS_Store
+
+# Logs
+*.log
