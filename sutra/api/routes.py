@@ -644,23 +644,54 @@ class UpdateNamedPlotRequest(BaseModel):
     sweep_ids: list[int] | None = None    # replace source list
 
 
+def _column_visible_to_sweep(col_key: str, sweep) -> bool:
+    """Whether a plot column key (e.g. "p:Re" or "o:result.Cd") refers to a
+    column visible to the given sweep."""
+    if not col_key:
+        return True
+    if col_key.startswith("p:"):
+        return col_key[2:] in (sweep.parameter_schema or {})
+    if col_key.startswith("o:"):
+        obs = _store.list_observables(sweep.id)
+        return any(o.name == col_key[2:] for o in obs)
+    return False
+
+
+def _auto_sources_for_plot(catalogue_id: int, config: dict) -> list[int]:
+    """All sweeps in the catalogue that have the plot's x, y, and (if set)
+    color columns visible. Excluded sweep uuids in the config are filtered out."""
+    excluded = set(config.get("excluded_sweep_uuids") or [])
+    cols = [config.get("x"), config.get("y")]
+    if config.get("color"):
+        cols.append(config["color"])
+    for extra in config.get("extraYs") or []:
+        cols.append(extra)
+    cols = [c for c in cols if c]
+
+    out: list[int] = []
+    for sw in _store.list_sweeps(catalogue_id):
+        if sw.uuid in excluded:
+            continue
+        if all(_column_visible_to_sweep(c, sw) for c in cols):
+            out.append(sw.id)
+    return out
+
+
 def _serialize_named_plot(p) -> dict:
-    """Plain dict with config parsed from JSON and refs included."""
-    refs = _store.list_plot_refs(p.id)
+    """Plain dict with config parsed from JSON and auto-derived sources."""
+    config = json.loads(p.config_json) if p.config_json else {}
+    auto_ids = _auto_sources_for_plot(p.catalogue_id, config)
     return {
         "id": p.id,
         "uuid": p.uuid,
         "name": p.name,
-        "config": json.loads(p.config_json) if p.config_json else {},
+        "config": config,
         "bookmarked": p.bookmarked,
         "is_stale": p.is_stale,
         "created_at": p.created_at.isoformat() if p.created_at else None,
         "updated_at": p.updated_at.isoformat() if p.updated_at else None,
-        "sources": [
-            {"sweep_id": r.sweep_id, "label": r.label}
-            for r in refs
-            if r.sweep_id is not None
-        ],
+        "sources": [{"sweep_id": sid, "label": None} for sid in auto_ids],
+        "excluded_sweep_uuids": list(config.get("excluded_sweep_uuids") or []),
     }
 
 
@@ -675,32 +706,39 @@ def list_named_plots_route():
 
 @router.post("/named-plots")
 def create_named_plot_route(req: CreateNamedPlotRequest):
-    """Create a new named plot. If sweep_id is given, attach as the source."""
+    """Create a named plot. sweep_id is informational (the sweep this plot was
+    promoted from) — actual sources are auto-derived from column visibility."""
     if _catalogue_id is None:
         raise HTTPException(404, "No catalogue bound")
     plot = _store.create_named_plot(_catalogue_id, req.name, req.config)
-    if req.sweep_id is not None:
-        _store.set_plot_refs(plot.id, [{"sweep_id": req.sweep_id}])
     return _serialize_named_plot(_store.get_named_plot(plot.uuid))
 
 
 @router.get("/named-plots/{uuid}")
 def get_named_plot_route(uuid: str):
-    """Fetch a named plot + its sources + the runs/observables those sources contribute."""
+    """Auto-derive sources from column visibility; bundle runs + observables."""
     plot = _store.get_named_plot(uuid)
     if plot is None:
         raise HTTPException(404, "Named plot not found")
-    refs = _store.list_plot_refs(plot.id)
+    config = json.loads(plot.config_json) if plot.config_json else {}
+    excluded_uuids: set[str] = set(config.get("excluded_sweep_uuids") or [])
 
     sources: list[dict] = []
+    excluded: list[dict] = []
     runs_payload: list[dict] = []
     observables: dict[int, object] = {}
 
-    for ref in refs:
-        if ref.sweep_id is None:
+    for sweep in _store.list_sweeps(plot.catalogue_id):
+        cols = [
+            c for c in [
+                config.get("x"), config.get("y"), config.get("color"),
+                *(config.get("extraYs") or []),
+            ] if c
+        ]
+        if not all(_column_visible_to_sweep(c, sweep) for c in cols):
             continue
-        sweep = _store.get_sweep(ref.sweep_id)
-        if sweep is None:
+        if sweep.uuid in excluded_uuids:
+            excluded.append({"sweep": sweep})
             continue
         sources.append({
             "sweep": sweep,
@@ -710,8 +748,7 @@ def get_named_plot_route(uuid: str):
         obs_by_id = {o.id: o for o in sweep_obs}
         for o in sweep_obs:
             observables[o.id] = o
-        runs = _store.list_runs(sweep.id)
-        for r in runs:
+        for r in _store.list_runs(sweep.id):
             scalars: dict[str, float] = {}
             for v in _store.list_values_for_run(r.id):
                 if v.scalar_value is None:
@@ -738,6 +775,7 @@ def get_named_plot_route(uuid: str):
     return {
         **_serialize_named_plot(plot),
         "sources_detail": sources,
+        "excluded_detail": excluded,
         "runs": runs_payload,
         "observables": list(observables.values()),
     }
@@ -751,18 +789,14 @@ def update_named_plot_route(uuid: str, req: UpdateNamedPlotRequest):
     if req.config is not None:
         _store.update_named_plot_config_by_id(plot.id, req.config)
     if req.name is not None and req.name != plot.name:
-        # Re-use upsert with the same uuid to rename.
         _store.upsert_named_plot(
             _catalogue_id, req.name,
-            _json.loads(plot.config_json) if plot.config_json else {},
+            json.loads(plot.config_json) if plot.config_json else {},
             bookmarked=plot.bookmarked,
             db_id=plot.uuid,
         )
-    if req.sweep_ids is not None:
-        _store.set_plot_refs(
-            plot.id,
-            [{"sweep_id": s} for s in req.sweep_ids],
-        )
+    # req.sweep_ids is legacy — auto-derivation handles sources via the config
+    # field excluded_sweep_uuids.
     return _serialize_named_plot(_store.get_named_plot(uuid))
 
 
