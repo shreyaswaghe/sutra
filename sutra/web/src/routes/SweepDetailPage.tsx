@@ -3,9 +3,11 @@ import { useMemo, useState } from "react";
 import { useSweepDetail } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
 import { StatusDot } from "@/components/StatusDot";
+import { CopyButton } from "@/components/CopyButton";
 import type { Observable, RunRow } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { fmtNumber } from "@/lib/notation";
+import { useDblCopy } from "@/lib/useDblCopy";
 
 export function SweepDetailPage() {
   const { sweepId } = useParams({ from: "/sweeps/$sweepId" });
@@ -101,9 +103,13 @@ function Header({
           <h1 className="serif text-[1.7rem] leading-none tracking-tight font-semibold text-ink">
             {sweepName}
           </h1>
-          <span className="mono text-[11px] text-ink-fade tabular truncate" title={sweepUuid}>
-            {sweepUuid}
-          </span>
+          <CopyButton
+            text={sweepUuid}
+            label="sweep UUID"
+            className="mono text-[11px] text-ink-fade tabular hover:text-accent truncate leading-none"
+          >
+            <span>{sweepUuid}</span>
+          </CopyButton>
         </div>
         {studyChips.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
@@ -168,6 +174,7 @@ function SpecStrip({
   paramKeys: string[];
   observables: Observable[];
 }) {
+  const { copy, lastCopied } = useDblCopy();
   // Group observables by stage so they're chunked rather than a wall of text.
   const byStage = observables.reduce<Record<string, Observable[]>>((acc, o) => {
     (acc[o.stage] ||= []).push(o);
@@ -188,7 +195,20 @@ function SpecStrip({
           <span className="mono text-[12px] tabular">
             {paramKeys.map((p, i) => (
               <span key={p}>
-                <span className="text-ink">{p}</span>
+                <span
+                  className={cn(
+                    "text-ink cursor-pointer select-none transition-colors",
+                    "hover:underline decoration-dotted underline-offset-[3px] decoration-ink-fade",
+                    lastCopied === p && "text-positive",
+                  )}
+                  title={`double-click to copy parameter name: ${p}`}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    copy(p);
+                  }}
+                >
+                  {p}
+                </span>
                 {i < paramKeys.length - 1 && (
                   <span className="text-ink-fade"> × </span>
                 )}
@@ -210,8 +230,20 @@ function SpecStrip({
                   </span>
                 )}
                 {byStage[stage].map((o, i) => (
-                  <span key={o.id} title={o.dtype}>
-                    <span className="text-ink">{o.name}</span>
+                  <span key={o.id} title={`${o.dtype} · ${o.uuid} (double-click to copy uuid)`}>
+                    <span
+                      className={cn(
+                        "text-ink cursor-pointer select-none transition-colors",
+                        "hover:underline decoration-dotted underline-offset-[3px] decoration-ink-fade",
+                        lastCopied === o.uuid && "text-positive",
+                      )}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        copy(o.uuid);
+                      }}
+                    >
+                      {o.name}
+                    </span>
                     <span className="text-ink-fade"> ({dtypeShort(o.dtype)})</span>
                     {i < byStage[stage].length - 1 && (
                       <span className="text-ink-fade">,</span>
@@ -362,6 +394,8 @@ function RunsTable({
     });
   }
 
+  const headerCopy = useDblCopy();
+
   const filterOptions: { value: RunFilterKind; label: string }[] = [
     { value: "all",         label: "all" },
     { value: "running",     label: "running" },
@@ -448,7 +482,12 @@ function RunsTable({
                   col={`p:${p}`}
                   sort={sort}
                   onClick={clickHeader}
+                  onCopy={() => headerCopy.copy(p)}
+                  copyText={p}
+                  copyHint="copy name"
+                  copied={headerCopy.lastCopied === p}
                   className="text-right px-3 mono text-[11px] uppercase tracking-wider"
+                  title={p}
                 >
                   {p}
                 </Th>
@@ -459,6 +498,10 @@ function RunsTable({
                   col={`o:${o.name}`}
                   sort={sort}
                   onClick={clickHeader}
+                  onCopy={() => headerCopy.copy(o.uuid)}
+                  copyText={o.uuid}
+                  copyHint="copy uuid"
+                  copied={headerCopy.lastCopied === o.uuid}
                   className="text-right px-3 mono text-[11px] uppercase tracking-wider"
                   title={o.unit ? `${o.name} (${o.unit})` : o.name}
                 >
@@ -597,6 +640,10 @@ function Th({
   col,
   sort,
   onClick,
+  onCopy,
+  copyText,
+  copyHint,
+  copied,
   className,
   title,
   children,
@@ -604,6 +651,10 @@ function Th({
   col: string;
   sort: SortState;
   onClick: (col: string) => void;
+  onCopy?: () => void;
+  copyText?: string;
+  copyHint?: string;
+  copied?: boolean;
   className?: string;
   title?: string;
   children: React.ReactNode;
@@ -622,7 +673,7 @@ function Th({
       onClick={() => onClick(col)}
       title={title}
       className={cn(
-        "py-2 font-medium text-[10.5px] text-ink-soft cursor-pointer select-none",
+        "py-2 font-medium text-[10.5px] text-ink-soft cursor-pointer select-none group/th",
         "hover:text-ink transition-colors",
         active && "text-ink",
         className,
@@ -631,6 +682,43 @@ function Th({
       <span className="inline-flex items-center gap-1">
         {children}
         {indicator && <span className="text-accent">{indicator}</span>}
+        {onCopy && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCopy();
+            }}
+            title={copyHint ? `${copyHint}${copyText ? `: ${copyText}` : ""}` : "copy"}
+            aria-label={copyHint ?? "copy"}
+            className={cn(
+              "ml-0.5 leading-none transition-opacity",
+              // The button reserves its space when copied so the column doesn't
+              // shift when the feedback flashes; otherwise it's hover-only.
+              copied
+                ? "text-positive opacity-100"
+                : "text-ink-fade opacity-0 group-hover/th:opacity-100 hover:text-accent",
+            )}
+          >
+            {copied ? (
+              <span className="text-[11px]">✓</span>
+            ) : (
+              <svg
+                width="11"
+                height="11"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                aria-hidden
+                style={{ verticalAlign: "middle" }}
+              >
+                <rect x="5" y="2.5" width="6" height="2" rx="0.5" />
+                <path d="M5 3.5H3.75A1.25 1.25 0 0 0 2.5 4.75V13a1.5 1.5 0 0 0 1.5 1.5h8A1.5 1.5 0 0 0 13.5 13V4.75a1.25 1.25 0 0 0-1.25-1.25H11" />
+              </svg>
+            )}
+          </button>
+        )}
       </span>
     </th>
   );

@@ -166,6 +166,72 @@ export interface SweepDetail {
   studies: Study[];
 }
 
+export interface Resource {
+  id: number;
+  uuid: string;
+  run_id: number | null;
+  name: string;
+  resource_type: string;
+  file_hash: string;
+  rel_path: string;
+  file_size: number;
+  mime_type: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  stored: boolean;
+  abs_path: string | null;
+}
+
+export interface RunValue {
+  observable_name: string;
+  observable_uuid: string;
+  dtype: Observable["dtype"];
+  unit: string | null;
+  stage: string;
+  scalar_value: number | null;
+  array_key: string | null;
+  resource_id: number | null;
+  image_set_members:
+    | { index: number; resource_id: number; label: string | null }[]
+    | null;
+  is_stale: boolean;
+  recorded_at: string;
+  value_uuid: string;
+}
+
+export interface ArtifactEdgeRow {
+  id: number;
+  uuid: string;
+  parent_kind: "run" | "resource" | "observable_value" | "named_plot";
+  parent_id: number;
+  child_kind: "run" | "resource" | "observable_value" | "named_plot";
+  child_id: number;
+  relation: string;
+  role: string | null;
+  name: string | null;
+  created_at: string;
+}
+
+export interface RunNav {
+  prev_id: number | null;
+  prev_uuid: string | null;
+  next_id: number | null;
+  next_uuid: string | null;
+  index: number;
+  total: number;
+}
+
+export interface RunDetail {
+  run: Run;
+  sweep: Sweep;
+  studies: Study[];
+  values: RunValue[];
+  resources: Resource[];
+  lineage_up: ArtifactEdgeRow[];
+  lineage_down: ArtifactEdgeRow[];
+  nav: RunNav;
+}
+
 class ApiError extends Error {
   status: number;
   body: unknown;
@@ -209,6 +275,7 @@ export const api = {
   sweepDetail: (id: number) => jsonFetch<SweepDetail>(`/api/sweeps/${id}/detail`),
 
   run:       (id: number) => jsonFetch<Run>(`/api/runs/${id}`),
+  runDetail: (id: number) => jsonFetch<RunDetail>(`/api/runs/${id}/detail`),
 
   studies:   () => jsonFetch<Study[]>("/api/studies"),
   study:     (uuid: string) => jsonFetch<StudyDetail>(`/api/studies/${uuid}`),

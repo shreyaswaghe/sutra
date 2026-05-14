@@ -39,3 +39,10 @@ export function useStudy(uuid: string) {
 export function useRun(id: number) {
   return useQuery({ queryKey: qk.run(id), queryFn: () => api.run(id) });
 }
+
+export function useRunDetail(id: number) {
+  return useQuery({
+    queryKey: ["run", id, "detail"] as const,
+    queryFn: () => api.runDetail(id),
+  });
+}

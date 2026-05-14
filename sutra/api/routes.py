@@ -210,6 +210,80 @@ def get_run(run_id: int):
     return run
 
 
+@router.get("/runs/{run_id}/detail")
+def run_detail(run_id: int):
+    """One-shot payload for the Run Detail page."""
+    from ..core.models import ArtifactKind
+
+    run = _store.get_run(run_id)
+    if run is None:
+        raise HTTPException(404, "Run not found")
+    sweep = _store.get_sweep(run.sweep_id)
+    observables = _store.list_observables(run.sweep_id)
+    obs_by_id = {o.id: o for o in observables}
+    studies = _store.list_studies_for_sweep(run.sweep_id) if sweep else []
+
+    # Prev/next within the sweep — ordered by id (creation order). Provides
+    # the data needed for "step through runs" navigation in the breadcrumb.
+    sweep_runs = _store.list_runs(run.sweep_id)
+    sorted_runs = sorted(sweep_runs, key=lambda r: r.id)
+    run_index = next((i for i, r in enumerate(sorted_runs) if r.id == run_id), -1)
+    prev_run = sorted_runs[run_index - 1] if run_index > 0 else None
+    next_run = sorted_runs[run_index + 1] if 0 <= run_index < len(sorted_runs) - 1 else None
+    nav = {
+        "prev_id":   prev_run.id if prev_run else None,
+        "prev_uuid": prev_run.uuid if prev_run else None,
+        "next_id":   next_run.id if next_run else None,
+        "next_uuid": next_run.uuid if next_run else None,
+        "index":     run_index,
+        "total":     len(sorted_runs),
+    }
+
+    values = _store.list_values_for_run(run_id)
+    value_payload = []
+    for v in values:
+        obs = obs_by_id.get(v.observable_id)
+        if obs is None:
+            continue
+        # For image_set values, include the linked frame resources
+        members = None
+        if obs.dtype.value == "image_set":
+            ms = _store.list_image_set_members(v.id)
+            members = [
+                {"index": m.index, "resource_id": m.resource_id, "label": m.label}
+                for m in ms
+            ]
+        value_payload.append({
+            "observable_name": obs.name,
+            "observable_uuid": obs.uuid,
+            "dtype": obs.dtype.value,
+            "unit": obs.unit,
+            "stage": obs.stage,
+            "scalar_value": v.scalar_value,
+            "array_key": v.array_key,
+            "resource_id": v.resource_id,
+            "image_set_members": members,
+            "is_stale": v.is_stale,
+            "recorded_at": v.recorded_at,
+            "value_uuid": v.uuid,
+        })
+
+    resources = _store.list_resources_for_run(run_id)
+    lineage_up = _store.list_incoming_edges(ArtifactKind.run, run_id)
+    lineage_down = _store.list_outgoing_edges(ArtifactKind.run, run_id)
+
+    return {
+        "run": run,
+        "sweep": sweep,
+        "studies": studies,
+        "values": value_payload,
+        "resources": resources,
+        "lineage_up": lineage_up,
+        "lineage_down": lineage_down,
+        "nav": nav,
+    }
+
+
 @router.patch("/runs/{run_id}/status")
 def update_run_status(run_id: int, req: UpdateRunStatusRequest):
     run = _store.get_run(run_id)
@@ -319,17 +393,32 @@ async def attach_resource(
 
 
 @router.get("/resources/{resource_id}/download")
-def download_resource(resource_id: int):
+def download_resource(resource_id: int, inline: bool = False):
+    """Serve a resource file.
+
+    inline=true tells the browser to render the file in place (used for
+    opening logs in a new tab); default is attachment which forces download.
+    """
     res = _store.get_resource(resource_id)
     if res is None:
         raise HTTPException(404, "Resource not found")
     file_path = _resource_store.get_path(res.file_hash)
     if not file_path.exists():
         raise HTTPException(404, "File not found on disk")
+    # Text-typed payloads (stdout/stderr) default to text/plain so the browser
+    # renders them rather than offering to download them. Fallback to the
+    # stored mime type or octet-stream.
+    media_type = res.mime_type
+    if media_type is None:
+        if res.resource_type in ("stdout", "stderr") or res.name.endswith(".txt"):
+            media_type = "text/plain; charset=utf-8"
+        else:
+            media_type = "application/octet-stream"
     return FileResponse(
         str(file_path),
         filename=res.name,
-        media_type=res.mime_type or "application/octet-stream",
+        media_type=media_type,
+        content_disposition_type="inline" if inline else "attachment",
     )
 
 

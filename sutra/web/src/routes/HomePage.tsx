@@ -5,6 +5,7 @@ import { StatusBar } from "@/components/StatusBar";
 import { ActivitySpark } from "@/components/ActivitySpark";
 import type { CatalogueSummary } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useSticky } from "@/lib/useSticky";
 
 type SweepInfo = CatalogueSummary["sweeps"][number];
 type StudyInfo  = CatalogueSummary["studies"][number];
@@ -18,14 +19,20 @@ type ViewMode = "flat" | "grouped";
 
 export function HomePage() {
   const { data, isLoading, error } = useCatalogueSummary();
+  // Search is ephemeral — don't persist (otherwise a query you forgot keeps
+  // hiding rows after a page reload).
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<FilterKind>("all");
-  const [studyFilter, setStudyFilter] = useState<string | null>(null);
-  const [view, setView] = useState<ViewMode>("flat");
-  const [sort, setSort] = useState<{ col: SortCol; dir: SortDir }>({
-    col: "name",
-    dir: "asc",
-  });
+  // View preferences persist across navigation + tab reloads.
+  const [filter, setFilter] = useSticky<FilterKind>("sutra:home:filter", "all");
+  const [studyFilter, setStudyFilter] = useSticky<string | null>(
+    "sutra:home:studyFilter",
+    null,
+  );
+  const [view, setView] = useSticky<ViewMode>("sutra:home:view", "flat");
+  const [sort, setSort] = useSticky<{ col: SortCol; dir: SortDir }>(
+    "sutra:home:sort",
+    { col: "name", dir: "asc" },
+  );
 
   // All hooks must run on every render. Pull data with defaults so the
   // useMemo-based filter/sort hooks below never see undefined.
