@@ -91,6 +91,8 @@ export interface SweepInfo {
   created_at: string;
   n_runs: number;
   status_counts: Record<string, number>;
+  /** ISO timestamps of each run's started_at (or completed_at fallback). */
+  run_timestamps: (string | null)[];
 }
 
 export interface StudyInfo {

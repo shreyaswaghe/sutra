@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useCatalogueSummary } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
+import { ActivitySpark } from "@/components/ActivitySpark";
 import type { CatalogueSummary } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -322,7 +323,7 @@ function SweepTable({
       <table className="w-full border-collapse">
         <SweepTableHead sort={sort} onSort={onSort} showStudiesCol />
         <tbody>
-          {sweeps.length === 0 && <EmptyMatchRow colSpan={7} />}
+          {sweeps.length === 0 && <EmptyMatchRow colSpan={8} />}
           {sweeps.map((sw) => (
             <SweepTableRow
               key={sw.uuid}
@@ -391,7 +392,7 @@ function GroupedSweepTable({
       <table className="w-full border-collapse">
         <SweepTableHead sort={sort} onSort={onSort} showStudiesCol={false} />
         <tbody>
-          {sections.length === 0 && <EmptyMatchRow colSpan={6} />}
+          {sections.length === 0 && <EmptyMatchRow colSpan={7} />}
           {sections.map(({ study, sweeps: bucket }) => {
             const agg = bucket.reduce<Record<string, number>>((acc, sw) => {
               for (const [k, v] of Object.entries(sw.status_counts ?? {})) {
@@ -465,6 +466,11 @@ function StudyGroup({
         <td className="px-3 py-1.5">
           <StatusBar counts={aggCounts} />
         </td>
+        <td className="px-3 py-1.5 text-ink-fade">
+          <ActivitySpark
+            timestamps={sweeps.flatMap((sw) => sw.run_timestamps ?? [])}
+          />
+        </td>
         <td className="pr-4 pl-3 py-1.5"></td>
       </tr>
       {sweeps.map((sw) => (
@@ -510,6 +516,9 @@ function SweepTableHead({
         </Th>
         <th className="text-left px-3 py-2 font-medium text-[10.5px] text-ink-soft uppercase tracking-wider w-[200px]">
           status
+        </th>
+        <th className="text-left px-3 py-2 font-medium text-[10.5px] text-ink-soft uppercase tracking-wider w-[80px]">
+          activity
         </th>
         <Th col="stale" sort={sort} onClick={onSort} className="text-right pr-4 pl-3 w-[64px]">
           stale
@@ -586,6 +595,9 @@ function SweepTableRow({
       </td>
       <td className="px-3 py-1.5">
         <StatusBar counts={sweep.status_counts ?? {}} />
+      </td>
+      <td className="px-3 py-1.5 text-ink-soft">
+        <ActivitySpark timestamps={sweep.run_timestamps ?? []} />
       </td>
       <td className="pr-4 pl-3 py-1.5 mono text-[12px] tabular text-right">
         {staleN > 0 ? (

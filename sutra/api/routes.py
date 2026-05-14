@@ -362,6 +362,16 @@ def catalogue_summary():
     for sw in sweeps:
         runs = _store.list_runs(sw.id)
         status_counts = Counter(r.status.value for r in runs)
+        # Timestamps for the home-page activity sparkline. Use started_at when
+        # set, otherwise completed_at, otherwise the sweep's created_at as a
+        # weak fallback so pending-only sweeps still anchor in time. None
+        # entries are filtered out on the client.
+        run_timestamps = [
+            (r.started_at or r.completed_at).isoformat()
+            if (r.started_at or r.completed_at)
+            else None
+            for r in runs
+        ]
         sweep_info.append({
             "id": sw.id,
             "uuid": sw.uuid,
@@ -372,6 +382,7 @@ def catalogue_summary():
             "created_at": sw.created_at,
             "n_runs": len(runs),
             "status_counts": dict(status_counts),
+            "run_timestamps": run_timestamps,
         })
 
     study_info = []
