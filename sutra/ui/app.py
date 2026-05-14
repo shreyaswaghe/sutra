@@ -77,19 +77,27 @@ _THEMES = {
 def create_dash_app(
     store: Store, arr_store: ArrayStore, catalogue_id: int,
     resource_store: ResourceStore | None = None,
+    requests_pathname_prefix: str | None = None,
 ) -> dash.Dash:
     state.store = store
     state.array_store = arr_store
     state.resource_store = resource_store
     state.catalogue_id = catalogue_id
 
-    app = dash.Dash(
-        __name__,
-        use_pages=True,
-        external_stylesheets=[],   # Bootstrap injected manually via index_string
-        suppress_callback_exceptions=True,
-        title="Sutra",
-    )
+    kwargs: dict = {
+        "use_pages": True,
+        "external_stylesheets": [],   # Bootstrap injected manually via index_string
+        "suppress_callback_exceptions": True,
+        "title": "Sutra",
+    }
+    # Client-side URL prefix when mounted behind a WSGI subpath (e.g. /legacy/
+    # under FastAPI). routes_pathname_prefix stays at default "/" because
+    # FastAPI strips the mount prefix before delegating to Flask.
+    if requests_pathname_prefix:
+        kwargs["requests_pathname_prefix"] = requests_pathname_prefix
+        kwargs["routes_pathname_prefix"] = "/"
+
+    app = dash.Dash(__name__, **kwargs)
 
     # Inject Bootstrap link with a known id so JS can swap it
     app.index_string = f"""

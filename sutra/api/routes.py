@@ -282,6 +282,203 @@ def download_resource(resource_id: int):
     )
 
 
+# ── Current catalogue ─────────────────────────────────────────────────────
+
+@router.get("/catalogue")
+def get_current_catalogue():
+    """The catalogue this server process is bound to. One per `sutra serve`."""
+    if _catalogue_id is None:
+        raise HTTPException(404, "No catalogue bound to this server")
+    cat = _store.get_catalogue(_catalogue_id)
+    return cat
+
+
+@router.get("/catalogue/summary")
+def catalogue_summary():
+    """Home-page payload: catalogue, sweeps with run/status counts, studies, stale count."""
+    from collections import Counter
+    from ..core.models import ArtifactKind
+
+    if _catalogue_id is None:
+        raise HTTPException(404, "No catalogue bound to this server")
+
+    cat = _store.get_catalogue(_catalogue_id)
+    sweeps = _store.list_sweeps(_catalogue_id)
+    studies = _store.list_studies(_catalogue_id)
+
+    sweep_info = []
+    sweep_to_studies: dict[int, list[str]] = {}
+    for sw in sweeps:
+        runs = _store.list_runs(sw.id)
+        status_counts = Counter(r.status.value for r in runs)
+        sweep_info.append({
+            "id": sw.id,
+            "uuid": sw.uuid,
+            "name": sw.name,
+            "description": sw.description,
+            "tags": sw.tags,
+            "parameter_keys": list(sw.parameter_schema.keys()),
+            "created_at": sw.created_at,
+            "n_runs": len(runs),
+            "status_counts": dict(status_counts),
+        })
+
+    study_info = []
+    for st in studies:
+        member_sweeps = _store.list_sweeps_in_study(st.id)
+        member_ids = {sw.id for sw in member_sweeps}
+        for sid in member_ids:
+            sweep_to_studies.setdefault(sid, []).append(st.uuid)
+        total_runs = sum(len(_store.list_runs(sw.id)) for sw in member_sweeps)
+        study_info.append({
+            "id": st.id,
+            "uuid": st.uuid,
+            "name": st.name,
+            "description": st.description,
+            "tags": st.tags,
+            "created_at": st.created_at,
+            "n_sweeps": len(member_sweeps),
+            "n_runs": total_runs,
+            "sweep_uuids": [sw.uuid for sw in member_sweeps],
+        })
+
+    # Stale count across all artifact kinds with is_stale
+    stale_rows = _store.list_stale(_catalogue_id)
+    stale_counts: dict[str, int] = {}
+    for s in stale_rows:
+        stale_counts[s["kind"]] = stale_counts.get(s["kind"], 0) + 1
+
+    return {
+        "catalogue": cat,
+        "sweeps": sweep_info,
+        "studies": study_info,
+        "sweep_studies": sweep_to_studies,   # {sweep_id: [study_uuid, ...]}
+        "stale": {
+            "total": sum(stale_counts.values()),
+            "by_kind": stale_counts,
+        },
+    }
+
+
+# ── Studies ───────────────────────────────────────────────────────────────
+
+class CreateStudyRequest(BaseModel):
+    name: str
+    description: str | None = None
+    tags: dict = {}
+
+
+@router.get("/studies")
+def list_studies():
+    if _catalogue_id is None:
+        raise HTTPException(404, "No catalogue bound")
+    return _store.list_studies(_catalogue_id)
+
+
+@router.post("/studies")
+def create_study(req: CreateStudyRequest):
+    if _catalogue_id is None:
+        raise HTTPException(404, "No catalogue bound")
+    return _store.create_study(_catalogue_id, req.name, req.description, req.tags)
+
+
+@router.get("/studies/{study_uuid}")
+def get_study(study_uuid: str):
+    st = _store.get_study_by_uuid(study_uuid)
+    if st is None:
+        raise HTTPException(404, "Study not found")
+    member_sweeps = _store.list_sweeps_in_study(st.id)
+
+    # Aggregate stats via the SDK helper to avoid duplication
+    from ..sdk import Study as _StudyObj
+    stats = _StudyObj(st.id, _store).aggregate_stats()
+
+    return {
+        "study": st,
+        "sweeps": member_sweeps,
+        "aggregate_stats": stats,
+    }
+
+
+@router.post("/studies/{study_uuid}/sweeps/{sweep_uuid}")
+def add_sweep_to_study(study_uuid: str, sweep_uuid: str):
+    st = _store.get_study_by_uuid(study_uuid)
+    sw = _store.get_sweep_by_uuid(sweep_uuid)
+    if st is None or sw is None:
+        raise HTTPException(404, "Study or sweep not found")
+    _store.add_sweep_to_study(st.id, sw.id)
+    return {"ok": True}
+
+
+@router.delete("/studies/{study_uuid}/sweeps/{sweep_uuid}")
+def remove_sweep_from_study(study_uuid: str, sweep_uuid: str):
+    st = _store.get_study_by_uuid(study_uuid)
+    sw = _store.get_sweep_by_uuid(sweep_uuid)
+    if st is None or sw is None:
+        raise HTTPException(404, "Study or sweep not found")
+    _store.remove_sweep_from_study(st.id, sw.id)
+    return {"ok": True}
+
+
+# ── Lineage ───────────────────────────────────────────────────────────────
+
+@router.get("/lineage")
+def lineage_walk(
+    uuid: str,
+    direction: str = Query("down", pattern="^(up|down)$"),
+    max_depth: int = 10,
+):
+    """Walk the lineage graph from any artifact. Kind inferred from UUID prefix."""
+    from ..core.models import ArtifactKind
+
+    prefix_map = {
+        "run-": ("run", _store.get_run_by_uuid),
+        "resource-": ("resource", _store.get_resource_by_uuid),
+        "nplot-": ("named_plot", _store.get_named_plot),
+    }
+    artifact_id = None
+    kind = None
+    for prefix, (k, lookup) in prefix_map.items():
+        if uuid.startswith(prefix):
+            row = lookup(uuid)
+            if row is None:
+                raise HTTPException(404, f"{k} {uuid} not found")
+            artifact_id, kind = row.id, k
+            break
+    if kind is None and uuid.startswith("obsval-"):
+        from sqlmodel import select
+        from ..core.models import ObservableValue
+        with _store.session() as s:
+            row = s.exec(select(ObservableValue).where(ObservableValue.uuid == uuid)).first()
+        if row is None:
+            raise HTTPException(404, f"observable_value {uuid} not found")
+        artifact_id, kind = row.id, "observable_value"
+    if kind is None:
+        raise HTTPException(400, f"UUID {uuid!r} has no recognized prefix")
+
+    return {
+        "kind": kind,
+        "id": artifact_id,
+        "uuid": uuid,
+        "direction": direction,
+        "edges": _store.lineage(
+            ArtifactKind(kind), artifact_id,
+            direction=direction, max_depth=max_depth,
+        ),
+    }
+
+
+@router.get("/stale")
+def list_stale_artifacts(kind: str | None = None):
+    """List stale artifacts in the catalogue, optionally filtered to one kind."""
+    from ..core.models import ArtifactKind
+
+    if _catalogue_id is None:
+        raise HTTPException(404, "No catalogue bound")
+    kinds = [ArtifactKind(kind)] if kind else None
+    return _store.list_stale(_catalogue_id, kinds=kinds)
+
+
 # ── SSE event stream ──────────────────────────────────────────────────────
 
 @router.get("/llm/config")

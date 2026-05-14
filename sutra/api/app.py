@@ -42,7 +42,11 @@ def create_app(catalogue_path: str | Path) -> FastAPI:
     # at the end of Phase 3 (see plans/master_roadmap.md).
     from ..ui.app import create_dash_app
 
-    dash_app = create_dash_app(store, array_store, cat.id, resource_store=resource_store)
+    dash_app = create_dash_app(
+        store, array_store, cat.id,
+        resource_store=resource_store,
+        requests_pathname_prefix="/legacy/",
+    )
     app.mount("/legacy", WSGIMiddleware(dash_app.server))
 
     _mount_react_bundle(app)

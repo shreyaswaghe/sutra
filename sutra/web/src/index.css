@@ -4,48 +4,85 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
-    --radius: 0.5rem;
+    /* Paper / ink palette inspired by Tufte and Edward Bell's scientific
+       typography. Near-monochrome with a single saturated accent. */
+    --paper:        46 30% 96%;        /* #FAF8F4 — warm cream */
+    --paper-2:      40 22% 92%;        /* slightly darker for cards */
+    --ink:          0 0% 11%;          /* #1C1C1C */
+    --ink-soft:     0 0% 35%;          /* secondary text */
+    --ink-fade:     0 0% 55%;          /* tertiary text */
+    --rule:         0 0% 80%;          /* hairline */
+    --rule-strong:  0 0% 55%;
+    --accent:       9 78% 44%;         /* #C4351C — deep rust */
+    --accent-tint:  9 78% 92%;
+    --positive:     150 35% 30%;       /* dark forest */
+    --warning:      35 85% 42%;        /* amber */
+    --status-running:    220 70% 45%;
+    --status-completed:  150 35% 30%;
+    --status-harvested:  150 50% 25%;
+    --status-failed:     0 60% 38%;
+    --status-pending:    0 0% 50%;
+    --status-submitted:  195 60% 40%;
+
+    /* Map shadcn tokens to our palette so unstyled components inherit */
+    --background:           var(--paper);
+    --foreground:           var(--ink);
+    --card:                 var(--paper);
+    --card-foreground:      var(--ink);
+    --popover:              var(--paper);
+    --popover-foreground:   var(--ink);
+    --primary:              var(--ink);
+    --primary-foreground:   var(--paper);
+    --secondary:            var(--paper-2);
+    --secondary-foreground: var(--ink);
+    --muted:                var(--paper-2);
+    --muted-foreground:     var(--ink-fade);
+    --accent-bg:            var(--accent);
+    --destructive:          var(--accent);
+    --destructive-foreground: var(--paper);
+    --border:               var(--rule);
+    --input:                var(--rule);
+    --ring:                 var(--accent);
+    --radius:               2px;
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
+    --paper:        20 8% 9%;
+    --paper-2:      20 6% 13%;
+    --ink:          40 25% 92%;
+    --ink-soft:     40 12% 70%;
+    --ink-fade:     40 8% 50%;
+    --rule:         0 0% 25%;
+    --rule-strong:  0 0% 45%;
+    --accent:       9 80% 58%;
+    --accent-tint:  9 60% 18%;
+    --positive:     150 40% 60%;
+    --warning:      35 80% 60%;
+    --status-running:    220 70% 60%;
+    --status-completed:  150 35% 55%;
+    --status-harvested:  150 50% 60%;
+    --status-failed:     0 65% 60%;
+    --status-pending:    0 0% 50%;
+    --status-submitted:  195 60% 60%;
+
+    --background:           var(--paper);
+    --foreground:           var(--ink);
+    --card:                 var(--paper-2);
+    --card-foreground:      var(--ink);
+    --popover:              var(--paper-2);
+    --popover-foreground:   var(--ink);
+    --primary:              var(--ink);
+    --primary-foreground:   var(--paper);
+    --secondary:            var(--paper-2);
+    --secondary-foreground: var(--ink);
+    --muted:                var(--paper-2);
+    --muted-foreground:     var(--ink-fade);
+    --accent-bg:            var(--accent);
+    --destructive:          var(--accent);
+    --destructive-foreground: var(--paper);
+    --border:               var(--rule);
+    --input:                var(--rule);
+    --ring:                 var(--accent);
   }
 }
 
@@ -53,8 +90,87 @@
   * {
     @apply border-border;
   }
+
+  html, body {
+    height: 100%;
+  }
+
   body {
-    @apply bg-background text-foreground;
-    font-feature-settings: "rlig" 1, "calt" 1;
+    background-color: hsl(var(--paper));
+    color: hsl(var(--ink));
+    font-family: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+    font-feature-settings: "ss01", "ss02", "cv11";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: hsl(var(--accent) / 0.18);
+    color: hsl(var(--ink));
+  }
+
+  /* Tabular numerals for data tables — without this, columns of numbers
+     don't line up cleanly. */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Monospace identifiers — run UUIDs, file hashes, etc. — get a slightly
+     condensed feel with the proportional digits the family ships with. */
+  .mono {
+    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+    font-feature-settings: "ss03";
+    font-size: 0.85em;
+  }
+
+  /* Section headings use the serif. Carefully chosen size hierarchy. */
+  .serif {
+    font-family: "IBM Plex Serif", "Iowan Old Style", Georgia, serif;
+  }
+}
+
+@layer components {
+  /* Hairline rule — used as section divider and table border throughout. */
+  .rule {
+    border-color: hsl(var(--rule));
+  }
+
+  /* Drop-cap-style accent letter on the catalogue header. */
+  .dropcap::first-letter {
+    font-family: "IBM Plex Serif", Georgia, serif;
+    font-weight: 600;
+    font-size: 3.5em;
+    line-height: 0.85;
+    float: left;
+    margin-right: 0.12em;
+    margin-top: 0.06em;
+    color: hsl(var(--accent));
+  }
+
+  /* Mini status segment bar — used in the run-count column. */
+  .status-segment {
+    display: inline-block;
+    height: 6px;
+    border-radius: 1px;
+  }
+
+  /* Sparkline / lightweight chart container. */
+  .spark-track {
+    background-image: linear-gradient(
+      to right,
+      hsl(var(--rule) / 0.4) 1px,
+      transparent 1px
+    );
+    background-size: 12px 100%;
+  }
+
+  /* Section label — small caps, letter-spaced. */
+  .eyebrow {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: hsl(var(--ink-soft));
   }
 }

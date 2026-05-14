@@ -3,12 +3,34 @@ export default {
   darkMode: ["class"],
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
-    container: {
-      center: true,
-      padding: "1rem",
-    },
     extend: {
+      fontFamily: {
+        serif: ['"IBM Plex Serif"', "Iowan Old Style", "Georgia", "serif"],
+        sans: ['"IBM Plex Sans"', "ui-sans-serif", "system-ui", "sans-serif"],
+        mono: ['"IBM Plex Mono"', "ui-monospace", "SFMono-Regular", "monospace"],
+      },
       colors: {
+        paper:   "hsl(var(--paper))",
+        "paper-2": "hsl(var(--paper-2))",
+        ink:     "hsl(var(--ink))",
+        "ink-soft": "hsl(var(--ink-soft))",
+        "ink-fade": "hsl(var(--ink-fade))",
+        rule:    "hsl(var(--rule))",
+        "rule-strong": "hsl(var(--rule-strong))",
+        accent:  "hsl(var(--accent))",
+        "accent-tint": "hsl(var(--accent-tint))",
+        positive: "hsl(var(--positive))",
+        warning: "hsl(var(--warning))",
+        status: {
+          running:    "hsl(var(--status-running))",
+          completed:  "hsl(var(--status-completed))",
+          harvested:  "hsl(var(--status-harvested))",
+          failed:     "hsl(var(--status-failed))",
+          pending:    "hsl(var(--status-pending))",
+          submitted:  "hsl(var(--status-submitted))",
+        },
+
+        // shadcn passthrough
         border: "hsl(var(--border))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",
@@ -30,10 +52,6 @@ export default {
           DEFAULT: "hsl(var(--muted))",
           foreground: "hsl(var(--muted-foreground))",
         },
-        accent: {
-          DEFAULT: "hsl(var(--accent))",
-          foreground: "hsl(var(--accent-foreground))",
-        },
         popover: {
           DEFAULT: "hsl(var(--popover))",
           foreground: "hsl(var(--popover-foreground))",
@@ -45,8 +63,11 @@ export default {
       },
       borderRadius: {
         lg: "var(--radius)",
-        md: "calc(var(--radius) - 2px)",
-        sm: "calc(var(--radius) - 4px)",
+        md: "calc(var(--radius) - 0.5px)",
+        sm: "1px",
+      },
+      letterSpacing: {
+        tightest: "-0.04em",
       },
     },
   },

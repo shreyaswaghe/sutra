@@ -1,0 +1,34 @@
+import { useQuery } from "@tanstack/react-query";
+import { api } from "./api";
+
+export const qk = {
+  catalogue: ["catalogue"] as const,
+  summary:   ["catalogue", "summary"] as const,
+  sweep:     (id: number) => ["sweep", id] as const,
+  sweepRuns: (id: number) => ["sweep", id, "runs"] as const,
+  run:       (id: number) => ["run", id] as const,
+  studies:   ["studies"] as const,
+  study:     (uuid: string) => ["study", uuid] as const,
+  stale:     ["stale"] as const,
+  lineage:   (uuid: string, direction: "up" | "down") => ["lineage", uuid, direction] as const,
+};
+
+export function useCatalogueSummary() {
+  return useQuery({ queryKey: qk.summary, queryFn: api.summary });
+}
+
+export function useSweep(id: number) {
+  return useQuery({ queryKey: qk.sweep(id), queryFn: () => api.sweep(id) });
+}
+
+export function useSweepRuns(id: number) {
+  return useQuery({ queryKey: qk.sweepRuns(id), queryFn: () => api.sweepRuns(id) });
+}
+
+export function useStudy(uuid: string) {
+  return useQuery({ queryKey: qk.study(uuid), queryFn: () => api.study(uuid) });
+}
+
+export function useRun(id: number) {
+  return useQuery({ queryKey: qk.run(id), queryFn: () => api.run(id) });
+}
