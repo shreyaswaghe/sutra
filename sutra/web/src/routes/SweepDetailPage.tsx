@@ -1,5 +1,5 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useSweepDetail } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
 import { StatusDot } from "@/components/StatusDot";
@@ -8,6 +8,14 @@ import type { Observable, RunRow } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { fmtNumber } from "@/lib/notation";
 import { useDblCopy } from "@/lib/useDblCopy";
+import { useSticky } from "@/lib/useSticky";
+import { buildColumnOptions, type PlotConfig } from "@/lib/plot";
+
+// Lazy-load the PlotCard — Plotly is ~4MB raw / 1.5MB gzipped, only worth
+// fetching when the user actually opens a sweep with charts.
+const PlotCard = lazy(() =>
+  import("@/components/PlotCard").then((m) => ({ default: m.PlotCard })),
+);
 
 export function SweepDetailPage() {
   const { sweepId } = useParams({ from: "/sweeps/$sweepId" });
@@ -59,7 +67,128 @@ export function SweepDetailPage() {
         scalarObs={scalarObs}
         nonScalarObs={nonScalarObs}
       />
+      <PlotsSection
+        sweepId={sweep.id}
+        runs={runs}
+        paramKeys={paramKeys}
+        scalarObs={scalarObs}
+      />
     </div>
+  );
+}
+
+// ─── Plots section ───────────────────────────────────────────────────────────
+
+function PlotsSection({
+  sweepId,
+  runs,
+  paramKeys,
+  scalarObs,
+}: {
+  sweepId: number;
+  runs: RunRow[];
+  paramKeys: string[];
+  scalarObs: Observable[];
+}) {
+  const cols = useMemo(
+    () => buildColumnOptions(paramKeys, scalarObs),
+    [paramKeys, scalarObs],
+  );
+  const defaultPlots = useMemo<PlotConfig[]>(() => {
+    if (cols.length < 2 || scalarObs.length === 0) return [];
+    const firstScalar = cols.find((c) => c.kind === "scalar");
+    const firstParam  = cols.find((c) => c.kind === "param");
+    if (!firstScalar || !firstParam) return [];
+    return [
+      {
+        id: "default",
+        x: firstParam.key,
+        y: firstScalar.key,
+        kind: "auto",
+      },
+    ];
+  }, [cols, scalarObs.length]);
+
+  const [plots, setPlots] = useSticky<PlotConfig[]>(
+    `sutra:sweep:${sweepId}:plots`,
+    defaultPlots,
+  );
+
+  function addPlot() {
+    if (cols.length < 2) return;
+    const firstScalar = cols.find((c) => c.kind === "scalar") ?? cols[1];
+    const firstParam  = cols.find((c) => c.kind === "param") ?? cols[0];
+    setPlots((prev) => [
+      ...prev,
+      {
+        id: `plot-${Date.now().toString(36)}`,
+        x: firstParam.key,
+        y: firstScalar.key,
+        kind: "auto",
+      },
+    ]);
+  }
+
+  function update(id: string, next: PlotConfig) {
+    setPlots((prev) => prev.map((p) => (p.id === id ? next : p)));
+  }
+
+  function remove(id: string) {
+    setPlots((prev) => prev.filter((p) => p.id !== id));
+  }
+
+  if (cols.length < 2) {
+    return null;
+  }
+
+  return (
+    <section>
+      <div className="flex items-baseline gap-3 mb-3">
+        <h2 className="serif text-[1.2rem] font-semibold text-ink">Plots</h2>
+        <span className="mono text-[11px] text-ink-fade tabular">
+          [{plots.length}]
+        </span>
+        <button
+          onClick={addPlot}
+          className="ml-auto mono text-[11px] uppercase tracking-wider border border-rule h-7 px-2.5 text-ink-soft hover:text-ink hover:border-ink-soft transition-colors"
+        >
+          + add plot
+        </button>
+      </div>
+
+      {plots.length === 0 ? (
+        <div className="border border-rule p-6 text-center text-[13px] text-ink-fade italic">
+          no plots yet —{" "}
+          <button
+            onClick={addPlot}
+            className="not-italic underline decoration-dotted text-ink hover:text-accent"
+          >
+            add one
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          <Suspense
+            fallback={
+              <div className="border border-rule h-[306px] flex items-center justify-center text-[12px] text-ink-fade italic col-span-full">
+                loading plot engine…
+              </div>
+            }
+          >
+            {plots.map((cfg) => (
+              <PlotCard
+                key={cfg.id}
+                config={cfg}
+                runs={runs}
+                cols={cols}
+                onChange={(next) => update(cfg.id, next)}
+                onRemove={() => remove(cfg.id)}
+              />
+            ))}
+          </Suspense>
+        </div>
+      )}
+    </section>
   );
 }
 
