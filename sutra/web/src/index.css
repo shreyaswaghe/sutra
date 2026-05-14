@@ -175,6 +175,18 @@
     background-size: 12px 100%;
   }
 
+  /* Status-dot motion — restrained breathing for active states. */
+  @keyframes status-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50%      { opacity: 0.45; transform: scale(0.86); }
+  }
+  .animate-status-pulse {
+    animation: status-pulse 1.4s ease-in-out infinite;
+  }
+  .animate-status-pulse-slow {
+    animation: status-pulse 2.6s ease-in-out infinite;
+  }
+
   /* Section label — small caps, letter-spaced. */
   .eyebrow {
     font-family: "IBM Plex Mono", monospace;

@@ -1,4 +1,4 @@
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useSweepDetail } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
@@ -261,6 +261,8 @@ interface SortState {
   dir: SortDir;
 }
 
+type RunFilterKind = "all" | "stale" | "running" | "failed" | "completed" | "bookmarked";
+
 function RunsTable({
   runs,
   paramKeys,
@@ -273,9 +275,47 @@ function RunsTable({
   nonScalarObs: Observable[];
 }) {
   const [sort, setSort] = useState<SortState>({ col: "id", dir: "asc" });
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<RunFilterKind>("all");
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return runs.filter((r) => {
+      if (filter !== "all") {
+        if (filter === "stale" && !r.is_stale) return false;
+        if (filter === "bookmarked" && !r.bookmarked) return false;
+        if (
+          filter === "running" ||
+          filter === "failed" ||
+          filter === "completed"
+        ) {
+          if (r.status !== filter) return false;
+        }
+      }
+      if (q) {
+        const paramText = Object.entries(r.parameters)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(" ");
+        const scalarText = Object.entries(r.scalars)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(" ");
+        const hay = [
+          r.uuid,
+          r.status,
+          paramText,
+          scalarText,
+          r.notes ?? "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [runs, search, filter]);
 
   const sorted = useMemo(() => {
-    const rows = [...runs];
+    const rows = [...filtered];
     if (sort.dir === null) return rows;
     rows.sort((a, b) => {
       const av = colValue(a, sort.col);
@@ -290,7 +330,29 @@ function RunsTable({
       return sort.dir === "asc" ? cmp : -cmp;
     });
     return rows;
-  }, [runs, sort]);
+  }, [filtered, sort]);
+
+  const navigate = useNavigate();
+
+  // Per-column [min, max] for the inline value bars. Computed over the
+  // *filtered* set so bars track the visible distribution.
+  const ranges = useMemo(() => {
+    const out: Record<string, { min: number; max: number }> = {};
+    const add = (key: string, val: unknown) => {
+      if (typeof val !== "number" || !Number.isFinite(val)) return;
+      const cur = out[key];
+      if (!cur) out[key] = { min: val, max: val };
+      else {
+        if (val < cur.min) cur.min = val;
+        if (val > cur.max) cur.max = val;
+      }
+    };
+    for (const r of filtered) {
+      for (const p of paramKeys) add(`p:${p}`, r.parameters[p]);
+      for (const o of scalarObs) add(`o:${o.name}`, r.scalars[o.name]);
+    }
+    return out;
+  }, [filtered, paramKeys, scalarObs]);
 
   function clickHeader(col: string) {
     setSort((cur) => {
@@ -300,11 +362,65 @@ function RunsTable({
     });
   }
 
+  const filterOptions: { value: RunFilterKind; label: string }[] = [
+    { value: "all",         label: "all" },
+    { value: "running",     label: "running" },
+    { value: "completed",   label: "completed" },
+    { value: "failed",      label: "failed" },
+    { value: "stale",       label: "stale" },
+    { value: "bookmarked",  label: "★" },
+  ];
+
   return (
     <section>
-      <div className="flex items-baseline gap-3 mb-3">
-        <h2 className="serif text-[1.2rem] font-semibold text-ink">Runs</h2>
-        <span className="mono text-[11px] text-ink-fade tabular">[{runs.length}]</span>
+      <div className="flex items-center gap-3 mb-3 flex-wrap">
+        <h2 className="serif text-[1.2rem] font-semibold text-ink leading-none">
+          Runs
+        </h2>
+        <span className="mono text-[11px] text-ink-fade tabular">
+          {sorted.length === runs.length
+            ? `[${runs.length}]`
+            : `[${sorted.length} / ${runs.length}]`}
+        </span>
+
+        <div className="flex items-center border border-rule h-7 px-2 mono text-[12px] w-72 ml-2 focus-within:border-accent transition-colors">
+          <span className="text-ink-fade mr-2">/</span>
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="search runs by param, value, uuid…"
+            className="bg-transparent outline-none flex-1 placeholder:text-ink-fade text-ink"
+          />
+          {search && (
+            <button
+              onClick={() => setSearch("")}
+              className="text-ink-fade hover:text-ink ml-2"
+              aria-label="clear search"
+            >
+              ×
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-stretch border border-rule h-7 mono text-[11px]">
+          {filterOptions.map((o, i) => (
+            <button
+              key={o.value}
+              onClick={() => setFilter(o.value)}
+              className={cn(
+                "px-2.5 transition-colors",
+                i > 0 && "border-l border-rule",
+                filter === o.value
+                  ? "bg-paper-2 text-ink"
+                  : "text-ink-fade hover:text-ink",
+              )}
+              title={o.value === "bookmarked" ? "Bookmarked only" : `Filter: ${o.label}`}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+
         {nonScalarObs.length > 0 && (
           <span className="ml-auto eyebrow text-ink-fade">
             {nonScalarObs.length} non-scalar observable
@@ -363,59 +479,117 @@ function RunsTable({
                 </td>
               </tr>
             )}
-            {sorted.map((r) => (
-              <tr
-                key={r.id}
-                className={cn(
-                  "border-b border-rule",
-                  "hover:bg-paper-2/60 transition-colors",
-                  r.is_stale && "bg-accent-tint/30",
-                )}
-              >
-                <td className="px-3 text-center text-ink-fade">
-                  {r.bookmarked ? (
-                    <span className="text-accent">★</span>
-                  ) : (
-                    <span className="opacity-40">·</span>
+            {sorted.map((r) => {
+              const onRowClick = (e: React.MouseEvent) => {
+                // Don't hijack clicks that landed on a link/button inside the row.
+                const target = e.target as HTMLElement;
+                if (target.closest("a, button")) return;
+                if (e.metaKey || e.ctrlKey) {
+                  window.open(`/runs/${r.id}`, "_blank");
+                } else {
+                  navigate({ to: "/runs/$runId", params: { runId: String(r.id) } });
+                }
+              };
+              return (
+                <tr
+                  key={r.id}
+                  onClick={onRowClick}
+                  className={cn(
+                    "border-b border-rule cursor-pointer",
+                    "hover:bg-paper-2/60 transition-colors",
+                    r.is_stale && "bg-accent-tint/30",
                   )}
-                </td>
-                <td className="pl-3 pr-6 py-1.5">
-                  <Link
-                    to="/runs/$runId"
-                    params={{ runId: String(r.id) }}
-                    className="text-ink hover:text-accent transition-colors"
-                    title={r.uuid}
-                  >
-                    {r.uuid.slice(0, 16)}…
-                  </Link>
-                </td>
-                <td className="px-3 py-1.5">
-                  <StatusDot status={r.status} />
-                </td>
-                {paramKeys.map((p) => (
-                  <td key={p} className="px-3 text-right text-ink">
-                    {fmtNumber(r.parameters[p])}
-                  </td>
-                ))}
-                {scalarObs.map((o) => (
-                  <td
-                    key={o.id}
-                    className={cn(
-                      "px-3 text-right",
-                      r.scalars[o.name] === undefined
-                        ? "text-ink-fade/50"
-                        : "text-ink",
+                >
+                  <td className="px-3 text-center text-ink-fade">
+                    {r.bookmarked ? (
+                      <span className="text-accent">★</span>
+                    ) : (
+                      <span className="opacity-40">·</span>
                     )}
-                  >
-                    {fmtNumber(r.scalars[o.name])}
                   </td>
-                ))}
-              </tr>
-            ))}
+                  <td className="pl-3 pr-6 py-1.5">
+                    <Link
+                      to="/runs/$runId"
+                      params={{ runId: String(r.id) }}
+                      className="text-ink hover:text-accent transition-colors"
+                      title={r.uuid}
+                    >
+                      {r.uuid.slice(0, 16)}…
+                    </Link>
+                  </td>
+                  <td className="px-3 py-1.5">
+                    <StatusDot status={r.status} />
+                  </td>
+                  {paramKeys.map((p) => (
+                    <ValueCell
+                      key={p}
+                      value={r.parameters[p]}
+                      range={ranges[`p:${p}`]}
+                    />
+                  ))}
+                  {scalarObs.map((o) => (
+                    <ValueCell
+                      key={o.id}
+                      value={r.scalars[o.name]}
+                      range={ranges[`o:${o.name}`]}
+                    />
+                  ))}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
     </section>
+  );
+}
+
+/** Numeric cell with a very faint neutral background bar showing where the
+ *  value sits in the column's [min, max]. Anchored at the right edge to match
+ *  right-aligned numbers. Color uses the ink token at low opacity rather than
+ *  the rust accent — bars are data overlay, not a status signal. */
+function ValueCell({
+  value,
+  range,
+}: {
+  value: unknown;
+  range: { min: number; max: number } | undefined;
+}) {
+  const missing = value === undefined || value === null || value === "";
+  const numeric = typeof value === "number" && Number.isFinite(value);
+  const showBar = numeric && range && range.max > range.min;
+  let pct = 0;
+  if (showBar) {
+    pct = (value - range.min) / (range.max - range.min);
+  }
+  return (
+    <td
+      className={cn(
+        "relative px-3 py-1.5 text-right",
+        missing ? "text-ink-fade/50" : "text-ink",
+      )}
+    >
+      {showBar && pct > 0 && (
+        // Outer span is the bar's playfield — inset from the cell edges on
+        // both axes so adjacent columns don't bleed into one another. Inner
+        // span is the actual fill, right-anchored with dynamic width.
+        <span
+          aria-hidden
+          className="absolute inset-y-[3px] left-[3px] right-[3px] pointer-events-none"
+        >
+          <span
+            className="absolute inset-y-0 right-0 block"
+            style={{
+              width: `${pct * 100}%`,
+              background: "hsl(var(--ink) / 0.06)",
+            }}
+          />
+        </span>
+      )}
+      <span className="relative">
+        {missing ? "—" : fmtNumber(value)}
+      </span>
+    </td>
   );
 }
 
