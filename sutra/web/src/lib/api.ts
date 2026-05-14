@@ -143,6 +143,27 @@ export interface StudyDetail {
   aggregate_stats: Record<string, { n: number; min: number; max: number; mean: number }>;
 }
 
+export interface RunRow {
+  id: number;
+  uuid: string;
+  status: RunStatus;
+  parameters: Record<string, number | string | boolean | null>;
+  scalars: Record<string, number>;
+  tags: Record<string, unknown>;
+  notes: string | null;
+  bookmarked: boolean;
+  is_stale: boolean;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export interface SweepDetail {
+  sweep: Sweep;
+  observables: Observable[];
+  runs: RunRow[];
+  studies: Study[];
+}
+
 class ApiError extends Error {
   status: number;
   body: unknown;
@@ -183,6 +204,7 @@ export const api = {
   sweep:     (id: number) => jsonFetch<Sweep>(`/api/sweeps/${id}`),
   sweepRuns: (id: number) => jsonFetch<Run[]>(`/api/sweeps/${id}/runs`),
   sweepObservables: (id: number) => jsonFetch<Observable[]>(`/api/sweeps/${id}/observables`),
+  sweepDetail: (id: number) => jsonFetch<SweepDetail>(`/api/sweeps/${id}/detail`),
 
   run:       (id: number) => jsonFetch<Run>(`/api/runs/${id}`),
 

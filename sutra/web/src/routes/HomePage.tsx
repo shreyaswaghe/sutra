@@ -1,18 +1,53 @@
 import { Link } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
 import { useCatalogueSummary } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
 import type { CatalogueSummary } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 type SweepInfo = CatalogueSummary["sweeps"][number];
 type StudyInfo  = CatalogueSummary["studies"][number];
 
+type SortDir = "asc" | "desc" | null;
+type SortCol = "name" | "params" | "runs" | "stale";
+
+type FilterKind = "all" | "stale" | "running" | "failed" | "completed";
+
+type ViewMode = "flat" | "grouped";
+
 export function HomePage() {
   const { data, isLoading, error } = useCatalogueSummary();
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<FilterKind>("all");
+  const [studyFilter, setStudyFilter] = useState<string | null>(null);
+  const [view, setView] = useState<ViewMode>("flat");
+  const [sort, setSort] = useState<{ col: SortCol; dir: SortDir }>({
+    col: "name",
+    dir: "asc",
+  });
+
+  // All hooks must run on every render. Pull data with defaults so the
+  // useMemo-based filter/sort hooks below never see undefined.
+  const sweeps = data?.sweeps ?? [];
+  const studies = data?.studies ?? [];
+  const sweep_studies = data?.sweep_studies ?? {};
+  const studyByUuid = useMemo<Record<string, StudyInfo>>(
+    () => Object.fromEntries(studies.map((s) => [s.uuid, s])),
+    [studies],
+  );
+
+  const filtered = useMemoFilteredSweeps({
+    sweeps,
+    sweep_studies,
+    studyByUuid,
+    search,
+    filter,
+    studyFilter,
+  });
+  const sortedSweeps = useMemoSorted(filtered, sort);
 
   if (isLoading) {
-    return (
-      <div className="eyebrow text-ink-fade py-12">loading catalogue…</div>
-    );
+    return <div className="eyebrow text-ink-fade py-12">loading catalogue…</div>;
   }
   if (error || !data) {
     return (
@@ -25,102 +60,113 @@ export function HomePage() {
     );
   }
 
-  const { catalogue, sweeps, studies, sweep_studies, stale } = data;
+  const { catalogue, stale } = data;
   const totalRuns = sweeps.reduce((acc, s) => acc + s.n_runs, 0);
 
-  // Sweeps not in any study
-  const sweepIdsInStudy = new Set(
-    studies.flatMap((s) => s.sweep_uuids ?? []),
-  );
-  const unstudied = sweeps.filter((s) => !sweepIdsInStudy.has(s.uuid));
+  function clickHeader(col: SortCol) {
+    setSort((cur) => {
+      if (cur.col !== col) return { col, dir: "asc" };
+      if (cur.dir === "asc") return { col, dir: "desc" };
+      return { col: "name", dir: "asc" };
+    });
+  }
 
   return (
-    <div className="space-y-16">
-      {/* ── Masthead ─────────────────────────────────────────────── */}
-      <section className="grid grid-cols-12 gap-8 items-end pb-10 border-b border-rule">
-        <div className="col-span-9">
-          <div className="eyebrow mb-3">catalogue</div>
-          <h1 className="serif text-[3.25rem] leading-[0.95] tracking-tightest font-semibold text-ink">
-            {catalogue?.name ?? "—"}
-          </h1>
-          {catalogue?.description && (
-            <p className="mt-4 text-ink-soft text-[15px] leading-relaxed max-w-2xl">
-              {catalogue.description}
-            </p>
-          )}
-        </div>
-        <div className="col-span-3 grid grid-cols-2 gap-y-3 gap-x-6 mono text-[12px] tabular">
-          <Stat label="sweeps" value={sweeps.length} />
-          <Stat label="studies" value={studies.length} />
-          <Stat label="runs" value={totalRuns} />
-          <Stat label="stale" value={stale.total} accent={stale.total > 0} />
-        </div>
-      </section>
+    <div className="space-y-5">
+      <Masthead
+        title={catalogue?.name ?? "—"}
+        description={catalogue?.description ?? null}
+        nSweeps={sweeps.length}
+        nStudies={studies.length}
+        nRuns={totalRuns}
+        nStale={stale.total}
+      />
 
-      {/* ── Studies ──────────────────────────────────────────────── */}
-      {studies.length > 0 && (
-        <section>
-          <SectionHeader
-            kicker="i"
-            title="Studies"
-            count={studies.length}
-            note="Grouped sweeps with cross-sweep observable rollup."
-          />
-          <ul className="border-t border-rule">
-            {studies.map((study) => (
-              <StudyRow
-                key={study.uuid}
-                study={study}
-                sweepLookup={Object.fromEntries(sweeps.map((s) => [s.uuid, s]))}
-              />
-            ))}
-          </ul>
-        </section>
-      )}
+      <Toolbar
+        search={search}
+        setSearch={setSearch}
+        filter={filter}
+        setFilter={setFilter}
+        studies={studies}
+        studyFilter={studyFilter}
+        setStudyFilter={setStudyFilter}
+        view={view}
+        setView={setView}
+        nShown={sortedSweeps.length}
+        nTotal={sweeps.length}
+      />
 
-      {/* ── Unstudied sweeps ─────────────────────────────────────── */}
-      {unstudied.length > 0 && (
-        <section>
-          <SectionHeader
-            kicker={studies.length > 0 ? "ii" : "i"}
-            title={studies.length > 0 ? "Unstudied sweeps" : "Sweeps"}
-            count={unstudied.length}
-            note={
-              studies.length > 0
-                ? "Sweeps not yet attached to any study."
-                : "All sweeps in this catalogue."
-            }
-          />
-          <ul className="border-t border-rule">
-            {unstudied.map((sweep) => (
-              <SweepRow
-                key={sweep.uuid}
-                sweep={sweep}
-                studyUuids={sweep_studies?.[sweep.id] ?? []}
-              />
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {sweeps.length === 0 && (
-        <section className="py-20 text-center">
-          <div className="eyebrow text-ink-fade mb-3">no sweeps yet</div>
-          <p className="serif italic text-ink-soft">
-            Create a sweep via the Python SDK to populate this catalogue.
-          </p>
-          <pre className="mono text-[12px] text-ink-fade mt-6 inline-block text-left">
-            cat = Catalogue.open(".")
-            <br />
-            sweep = cat.create_sweep(...)
-          </pre>
-        </section>
+      {sweeps.length === 0 ? (
+        <EmptyState />
+      ) : view === "flat" ? (
+        <SweepTable
+          sweeps={sortedSweeps}
+          sweepStudies={sweep_studies}
+          studyByUuid={studyByUuid}
+          sort={sort}
+          onSort={clickHeader}
+          onStudyClick={(uuid) =>
+            setStudyFilter((cur) => (cur === uuid ? null : uuid))
+          }
+        />
+      ) : (
+        <GroupedSweepTable
+          sweeps={sortedSweeps}
+          studies={studies}
+          sweepStudies={sweep_studies}
+          studyByUuid={studyByUuid}
+          sort={sort}
+          onSort={clickHeader}
+          onStudyClick={(uuid) =>
+            setStudyFilter((cur) => (cur === uuid ? null : uuid))
+          }
+        />
       )}
     </div>
   );
 }
 
-function Stat({
+// ─── Masthead (compact info bar) ─────────────────────────────────────────────
+
+function Masthead({
+  title,
+  description,
+  nSweeps,
+  nStudies,
+  nRuns,
+  nStale,
+}: {
+  title: string;
+  description: string | null;
+  nSweeps: number;
+  nStudies: number;
+  nRuns: number;
+  nStale: number;
+}) {
+  return (
+    <section className="flex items-baseline gap-x-6 gap-y-2 flex-wrap pb-3 border-b border-rule">
+      <div className="flex items-baseline gap-3 mr-auto min-w-0">
+        <span className="eyebrow">catalogue</span>
+        <h1 className="serif text-[1.4rem] tracking-tight font-semibold text-ink leading-none">
+          {title}
+        </h1>
+        {description && (
+          <span className="text-[13px] text-ink-soft leading-snug truncate max-w-[44ch]">
+            · {description}
+          </span>
+        )}
+      </div>
+      <div className="flex items-baseline gap-x-5 gap-y-1 mono text-[12px] tabular leading-none">
+        <InlineStat label="sweeps" value={nSweeps} />
+        <InlineStat label="studies" value={nStudies} />
+        <InlineStat label="runs" value={nRuns} />
+        <InlineStat label="stale" value={nStale} accent={nStale > 0} />
+      </div>
+    </section>
+  );
+}
+
+function InlineStat({
   label,
   value,
   accent = false,
@@ -130,155 +176,580 @@ function Stat({
   accent?: boolean;
 }) {
   return (
-    <div className="flex flex-col gap-1">
-      <span className="eyebrow text-ink-fade">{label}</span>
+    <span className="inline-flex items-baseline gap-1.5">
+      <span className="text-ink-fade text-[10.5px] uppercase tracking-wider">
+        {label}
+      </span>
       <span
-        className={
-          "text-[20px] font-medium tabular leading-none " +
-          (accent ? "text-accent" : "text-ink")
-        }
+        className={"font-medium tabular " + (accent ? "text-accent" : "text-ink")}
       >
         {value}
       </span>
-    </div>
+    </span>
   );
 }
 
-function SectionHeader({
-  kicker,
-  title,
-  count,
-  note,
-}: {
-  kicker: string;
-  title: string;
-  count: number;
-  note?: string;
-}) {
-  return (
-    <div className="flex items-baseline gap-6 mb-4">
-      <span className="serif italic text-accent text-[1.4rem] font-medium tabular w-6 text-right">
-        {kicker}.
-      </span>
-      <h2 className="serif text-[1.45rem] tracking-tight font-semibold text-ink">
-        {title}
-      </h2>
-      <span className="mono text-[11px] text-ink-fade tabular">[{count}]</span>
-      {note && (
-        <span className="text-[13px] text-ink-soft ml-auto italic">{note}</span>
-      )}
-    </div>
-  );
-}
+// ─── Toolbar (search + filter chips) ─────────────────────────────────────────
 
-function StudyRow({
-  study,
-  sweepLookup,
+function Toolbar({
+  search,
+  setSearch,
+  filter,
+  setFilter,
+  studies,
+  studyFilter,
+  setStudyFilter,
+  view,
+  setView,
+  nShown,
+  nTotal,
 }: {
-  study: StudyInfo;
-  sweepLookup: Record<string, SweepInfo>;
+  search: string;
+  setSearch: (s: string) => void;
+  filter: FilterKind;
+  setFilter: (f: FilterKind) => void;
+  studies: StudyInfo[];
+  studyFilter: string | null;
+  setStudyFilter: (uuid: string | null) => void;
+  view: ViewMode;
+  setView: (v: ViewMode) => void;
+  nShown: number;
+  nTotal: number;
 }) {
-  const memberSweeps = (study.sweep_uuids ?? [])
-    .map((u) => sweepLookup[u])
-    .filter(Boolean);
-  const agg = memberSweeps.reduce<Record<string, number>>((acc, sw) => {
-    for (const [k, v] of Object.entries(sw.status_counts ?? {})) {
-      acc[k] = (acc[k] ?? 0) + (v as number);
-    }
-    return acc;
-  }, {});
-
+  const activeStudy = studies.find((s) => s.uuid === studyFilter);
+  const filterOptions: { value: FilterKind; label: string }[] = [
+    { value: "all",        label: "all" },
+    { value: "stale",      label: "stale" },
+    { value: "running",    label: "running" },
+    { value: "failed",     label: "failed" },
+    { value: "completed",  label: "completed" },
+  ];
   return (
-    <li className="border-b border-rule">
-      <div className="grid grid-cols-12 gap-6 py-5 group hover:bg-paper-2/60 transition-colors">
-        <div className="col-span-7 px-4">
-          <div className="flex items-baseline gap-3">
-            <h3 className="serif text-[1.05rem] font-semibold text-ink leading-snug">
-              {study.name}
-            </h3>
-            <span className="mono text-[10.5px] text-ink-fade">{study.uuid}</span>
-          </div>
-          {study.description && (
-            <p className="text-[13px] text-ink-soft mt-1 max-w-[60ch] leading-snug">
-              {study.description}
-            </p>
-          )}
-          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 mono text-[11px] text-ink-fade tabular">
-            {memberSweeps.map((sw) => (
-              <Link
-                key={sw.uuid}
-                to="/sweeps/$sweepId"
-                params={{ sweepId: String(sw.id) }}
-                className="hover:text-accent transition-colors"
-              >
-                {sw.name}{" "}
-                <span className="text-ink-fade/60">({sw.n_runs})</span>
-              </Link>
-            ))}
-          </div>
-        </div>
-        <div className="col-span-3 px-2 flex flex-col justify-center">
-          <StatusBar counts={agg} showNumbers />
-        </div>
-        <div className="col-span-2 px-4 flex items-center justify-end mono text-[12px] tabular text-ink-soft">
-          <span>
-            <span className="text-ink font-medium">{study.n_runs}</span>
-            <span className="text-ink-fade"> / {study.n_sweeps} sw</span>
-          </span>
-        </div>
+    <div className="flex items-center gap-3 flex-wrap">
+      <div className="flex items-center border border-rule h-7 px-2 mono text-[12px] flex-1 max-w-md focus-within:border-accent transition-colors">
+        <span className="text-ink-fade mr-2">/</span>
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="search sweeps, studies, descriptions…"
+          className="bg-transparent outline-none flex-1 placeholder:text-ink-fade text-ink"
+        />
+        {search && (
+          <button
+            onClick={() => setSearch("")}
+            className="text-ink-fade hover:text-ink ml-2"
+            aria-label="clear search"
+          >
+            ×
+          </button>
+        )}
       </div>
-    </li>
+
+      <div className="flex items-stretch border border-rule h-7 mono text-[11px]">
+        {filterOptions.map((o, i) => (
+          <button
+            key={o.value}
+            onClick={() => setFilter(o.value)}
+            className={cn(
+              "px-2.5 transition-colors",
+              i > 0 && "border-l border-rule",
+              filter === o.value
+                ? "bg-paper-2 text-ink"
+                : "text-ink-fade hover:text-ink",
+            )}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex items-stretch border border-rule h-7 mono text-[11px]">
+        {(["flat", "grouped"] as const).map((v, i) => (
+          <button
+            key={v}
+            onClick={() => setView(v)}
+            className={cn(
+              "px-2.5 transition-colors",
+              i > 0 && "border-l border-rule",
+              view === v
+                ? "bg-paper-2 text-ink"
+                : "text-ink-fade hover:text-ink",
+            )}
+            title={v === "grouped" ? "Group sweeps by study" : "Flat sweep list"}
+          >
+            {v}
+          </button>
+        ))}
+      </div>
+
+      {activeStudy && (
+        <button
+          onClick={() => setStudyFilter(null)}
+          className="inline-flex items-center gap-1 mono text-[11px] uppercase tracking-wider h-7 px-2 bg-accent-tint text-accent border border-accent/40 hover:border-accent transition-colors"
+          title="Clear study filter"
+        >
+          <span>study: {activeStudy.name}</span>
+          <span className="ml-0.5">×</span>
+        </button>
+      )}
+
+      <span className="ml-auto mono text-[11px] text-ink-fade tabular">
+        {nShown === nTotal ? `${nTotal}` : `${nShown} / ${nTotal}`}
+      </span>
+    </div>
   );
 }
 
-function SweepRow({
+// ─── Sweep table ─────────────────────────────────────────────────────────────
+
+function SweepTable({
+  sweeps,
+  sweepStudies,
+  studyByUuid,
+  sort,
+  onSort,
+  onStudyClick,
+}: {
+  sweeps: SweepInfo[];
+  sweepStudies: Record<number, string[]>;
+  studyByUuid: Record<string, StudyInfo>;
+  sort: { col: SortCol; dir: SortDir };
+  onSort: (col: SortCol) => void;
+  onStudyClick: (uuid: string) => void;
+}) {
+  return (
+    <div className="border-y border-rule overflow-x-auto bg-paper">
+      <table className="w-full border-collapse">
+        <SweepTableHead sort={sort} onSort={onSort} showStudiesCol />
+        <tbody>
+          {sweeps.length === 0 && <EmptyMatchRow colSpan={7} />}
+          {sweeps.map((sw) => (
+            <SweepTableRow
+              key={sw.uuid}
+              sweep={sw}
+              studies={(sweepStudies[sw.id] ?? [])
+                .map((u) => studyByUuid[u])
+                .filter(Boolean)}
+              onStudyClick={onStudyClick}
+              indent={false}
+            />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function GroupedSweepTable({
+  sweeps,
+  studies,
+  sweepStudies,
+  sort,
+  onSort,
+  onStudyClick,
+}: {
+  sweeps: SweepInfo[];
+  studies: StudyInfo[];
+  sweepStudies: Record<number, string[]>;
+  studyByUuid: Record<string, StudyInfo>;
+  sort: { col: SortCol; dir: SortDir };
+  onSort: (col: SortCol) => void;
+  onStudyClick: (uuid: string) => void;
+}) {
+  // Bucket the visible sweeps by study membership. A sweep in multiple studies
+  // appears under each (mirrors the cross-cutting nature of studies).
+  const buckets = useMemo(() => {
+    const map = new Map<string | null, SweepInfo[]>();
+    for (const sw of sweeps) {
+      const studyUuids = sweepStudies[sw.id] ?? [];
+      if (studyUuids.length === 0) {
+        const bucket = map.get(null) ?? [];
+        bucket.push(sw);
+        map.set(null, bucket);
+      } else {
+        for (const u of studyUuids) {
+          const bucket = map.get(u) ?? [];
+          bucket.push(sw);
+          map.set(u, bucket);
+        }
+      }
+    }
+    return map;
+  }, [sweeps, sweepStudies]);
+
+  // Render order: declared study order, then "(no study)" last.
+  const sections: Array<{ study: StudyInfo | null; sweeps: SweepInfo[] }> = [];
+  for (const st of studies) {
+    const list = buckets.get(st.uuid);
+    if (list && list.length) sections.push({ study: st, sweeps: list });
+  }
+  const noStudy = buckets.get(null);
+  if (noStudy && noStudy.length) sections.push({ study: null, sweeps: noStudy });
+
+  return (
+    <div className="border-y border-rule overflow-x-auto bg-paper">
+      <table className="w-full border-collapse">
+        <SweepTableHead sort={sort} onSort={onSort} showStudiesCol={false} />
+        <tbody>
+          {sections.length === 0 && <EmptyMatchRow colSpan={6} />}
+          {sections.map(({ study, sweeps: bucket }) => {
+            const agg = bucket.reduce<Record<string, number>>((acc, sw) => {
+              for (const [k, v] of Object.entries(sw.status_counts ?? {})) {
+                acc[k] = (acc[k] ?? 0) + (v as number);
+              }
+              return acc;
+            }, {});
+            const totalRuns = bucket.reduce((acc, sw) => acc + sw.n_runs, 0);
+            return (
+              <StudyGroup
+                key={study?.uuid ?? "(no study)"}
+                study={study}
+                sweeps={bucket}
+                onStudyClick={onStudyClick}
+                aggCounts={agg}
+                totalRuns={totalRuns}
+              />
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function StudyGroup({
+  study,
+  sweeps,
+  onStudyClick,
+  aggCounts,
+  totalRuns,
+}: {
+  study: StudyInfo | null;
+  sweeps: SweepInfo[];
+  onStudyClick: (uuid: string) => void;
+  aggCounts: Record<string, number>;
+  totalRuns: number;
+}) {
+  return (
+    <>
+      <tr className="bg-paper-2/70 border-y border-rule">
+        <td className="px-2 w-7 text-center text-accent">
+          {study ? "§" : ""}
+        </td>
+        <td colSpan={2} className="pl-2 pr-4 py-1.5">
+          {study ? (
+            <button
+              onClick={() => onStudyClick(study.uuid)}
+              className="text-left group"
+              title={study.description ?? study.name}
+            >
+              <span className="serif text-[13.5px] font-semibold text-ink group-hover:text-accent transition-colors">
+                {study.name}
+              </span>
+              <span className="mono text-[10.5px] text-ink-fade ml-2 tabular">
+                {study.uuid}
+              </span>
+            </button>
+          ) : (
+            <span className="serif italic text-[13.5px] text-ink-soft">
+              (no study)
+            </span>
+          )}
+        </td>
+        <td className="px-3 py-1.5 mono text-[11px] text-ink-fade tabular">
+          {sweeps.length} sweep{sweeps.length === 1 ? "" : "s"}
+        </td>
+        <td className="px-3 py-1.5 mono text-[12px] tabular text-right text-ink font-medium">
+          {totalRuns}
+        </td>
+        <td className="px-3 py-1.5">
+          <StatusBar counts={aggCounts} />
+        </td>
+        <td className="pr-4 pl-3 py-1.5"></td>
+      </tr>
+      {sweeps.map((sw) => (
+        <SweepTableRow
+          key={sw.uuid}
+          sweep={sw}
+          studies={[]}              // hide studies column in grouped mode
+          onStudyClick={onStudyClick}
+          indent
+          showStudiesCol={false}
+        />
+      ))}
+    </>
+  );
+}
+
+function SweepTableHead({
+  sort,
+  onSort,
+  showStudiesCol,
+}: {
+  sort: { col: SortCol; dir: SortDir };
+  onSort: (col: SortCol) => void;
+  showStudiesCol: boolean;
+}) {
+  return (
+    <thead>
+      <tr className="border-b border-rule bg-paper-2/50">
+        <th className="w-7 px-2"></th>
+        <Th col="name" sort={sort} onClick={onSort} className="text-left pl-2 pr-4">
+          sweep
+        </Th>
+        {showStudiesCol && (
+          <th className="text-left px-3 py-2 font-medium text-[10.5px] text-ink-soft uppercase tracking-wider">
+            studies
+          </th>
+        )}
+        <Th col="params" sort={sort} onClick={onSort} className="text-left px-3">
+          parameters
+        </Th>
+        <Th col="runs" sort={sort} onClick={onSort} className="text-right px-3 w-[80px]">
+          runs
+        </Th>
+        <th className="text-left px-3 py-2 font-medium text-[10.5px] text-ink-soft uppercase tracking-wider w-[200px]">
+          status
+        </th>
+        <Th col="stale" sort={sort} onClick={onSort} className="text-right pr-4 pl-3 w-[64px]">
+          stale
+        </Th>
+      </tr>
+    </thead>
+  );
+}
+
+function SweepTableRow({
   sweep,
-  studyUuids,
+  studies,
+  onStudyClick,
+  indent,
+  showStudiesCol = true,
 }: {
   sweep: SweepInfo;
-  studyUuids: string[];
+  studies: StudyInfo[];
+  onStudyClick: (uuid: string) => void;
+  indent: boolean;
+  showStudiesCol?: boolean;
 }) {
+  const staleN = 0; // sweep-level stale aggregation not yet exposed
   return (
-    <li className="border-b border-rule">
-      <Link
-        to="/sweeps/$sweepId"
-        params={{ sweepId: String(sweep.id) }}
-        className="grid grid-cols-12 gap-6 py-4 group hover:bg-paper-2/60 transition-colors"
-      >
-        <div className="col-span-6 px-4">
-          <div className="flex items-baseline gap-3">
-            <h3 className="serif text-[1.05rem] font-medium text-ink leading-snug group-hover:text-accent transition-colors">
-              {sweep.name}
-            </h3>
-            <span className="mono text-[10.5px] text-ink-fade truncate">
-              {sweep.uuid}
-            </span>
+    <tr className="border-b border-rule hover:bg-paper-2/60 transition-colors group">
+      <td className="px-2 text-center text-ink-fade/50">{indent ? "↳" : "·"}</td>
+      <td className="pl-2 pr-4 py-1.5">
+        <Link
+          to="/sweeps/$sweepId"
+          params={{ sweepId: String(sweep.id) }}
+          className="block group"
+          title={sweep.description || sweep.name}
+        >
+          <div className="text-[13.5px] text-ink group-hover:text-accent transition-colors leading-tight">
+            {sweep.name}
           </div>
-          {sweep.description && (
-            <p className="text-[12.5px] text-ink-soft mt-1 max-w-[55ch] leading-snug">
-              {sweep.description}
-            </p>
-          )}
-          {studyUuids.length > 0 && (
-            <div className="mono text-[10px] uppercase tracking-wider text-ink-fade mt-1">
-              in {studyUuids.length} stud{studyUuids.length === 1 ? "y" : "ies"}
+          <div className="mono text-[10.5px] text-ink-fade tabular truncate max-w-[26ch]">
+            {sweep.uuid}
+          </div>
+        </Link>
+      </td>
+      {showStudiesCol && (
+        <td className="px-3 py-1.5">
+          {studies.length === 0 ? (
+            <span className="text-ink-fade/50 mono text-[11px]">—</span>
+          ) : (
+            <div className="flex flex-wrap gap-1">
+              {studies.map((st) => (
+                <button
+                  key={st.uuid}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onStudyClick(st.uuid);
+                  }}
+                  className="mono text-[10px] uppercase tracking-wider border border-rule px-1.5 py-0.5 text-ink-soft hover:border-accent hover:text-accent transition-colors leading-tight"
+                  title={`Filter by study: ${st.name}`}
+                >
+                  {st.name}
+                </button>
+              ))}
             </div>
           )}
-        </div>
-        <div className="col-span-3 px-2 flex flex-col justify-center gap-1.5">
-          <div className="mono text-[10.5px] text-ink-fade tabular">
-            {sweep.parameter_keys.length > 0
-              ? sweep.parameter_keys.join(" × ")
-              : "(no parameters)"}
-          </div>
-        </div>
-        <div className="col-span-2 px-2 flex items-center">
-          <StatusBar counts={sweep.status_counts ?? {}} className="w-full" />
-        </div>
-        <div className="col-span-1 px-2 flex items-center justify-end mono text-[12.5px] tabular text-ink font-medium">
-          {sweep.n_runs}
-        </div>
-      </Link>
-    </li>
+        </td>
+      )}
+      <td className="px-3 py-1.5 mono text-[11.5px] text-ink-soft tabular truncate max-w-[28ch]">
+        {sweep.parameter_keys.length === 0 ? (
+          <span className="text-ink-fade italic">—</span>
+        ) : (
+          sweep.parameter_keys.join(" × ")
+        )}
+      </td>
+      <td className="px-3 py-1.5 mono text-[12.5px] tabular text-right text-ink font-medium">
+        {sweep.n_runs}
+      </td>
+      <td className="px-3 py-1.5">
+        <StatusBar counts={sweep.status_counts ?? {}} />
+      </td>
+      <td className="pr-4 pl-3 py-1.5 mono text-[12px] tabular text-right">
+        {staleN > 0 ? (
+          <span className="text-accent font-medium">{staleN}</span>
+        ) : (
+          <span className="text-ink-fade/50">—</span>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+function EmptyMatchRow({ colSpan }: { colSpan: number }) {
+  return (
+    <tr>
+      <td
+        colSpan={colSpan}
+        className="text-center py-12 text-ink-fade italic text-[13px]"
+      >
+        no sweeps match the current filters
+      </td>
+    </tr>
+  );
+}
+
+function Th({
+  col,
+  sort,
+  onClick,
+  className,
+  children,
+}: {
+  col: SortCol;
+  sort: { col: SortCol; dir: SortDir };
+  onClick: (col: SortCol) => void;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const active = sort.col === col && sort.dir !== null;
+  const indicator =
+    sort.col === col
+      ? sort.dir === "asc"
+        ? "↑"
+        : sort.dir === "desc"
+          ? "↓"
+          : ""
+      : "";
+  return (
+    <th
+      onClick={() => onClick(col)}
+      className={cn(
+        "py-2 font-medium text-[10.5px] uppercase tracking-wider cursor-pointer select-none",
+        "hover:text-ink transition-colors",
+        active ? "text-ink" : "text-ink-soft",
+        className,
+      )}
+    >
+      <span className="inline-flex items-center gap-1">
+        {children}
+        {indicator && <span className="text-accent">{indicator}</span>}
+      </span>
+    </th>
+  );
+}
+
+// ─── Filter / sort helpers ───────────────────────────────────────────────────
+
+function useMemoFilteredSweeps({
+  sweeps,
+  sweep_studies,
+  studyByUuid,
+  search,
+  filter,
+  studyFilter,
+}: {
+  sweeps: SweepInfo[];
+  sweep_studies: Record<number, string[]>;
+  studyByUuid: Record<string, StudyInfo>;
+  search: string;
+  filter: FilterKind;
+  studyFilter: string | null;
+}) {
+  return useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return sweeps.filter((sw) => {
+      if (q) {
+        // Search matches: sweep name, uuid, description,
+        // parameter keys, study names + descriptions the sweep belongs to.
+        const studyText = (sweep_studies[sw.id] ?? [])
+          .map((u) => studyByUuid[u])
+          .filter(Boolean)
+          .map((st) => `${st.name} ${st.description ?? ""}`)
+          .join(" ");
+        const hay = [
+          sw.name,
+          sw.uuid,
+          sw.description ?? "",
+          sw.parameter_keys.join(" "),
+          studyText,
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (studyFilter) {
+        const ids = sweep_studies[sw.id] ?? [];
+        if (!ids.includes(studyFilter)) return false;
+      }
+      if (filter !== "all") {
+        if (filter === "stale") return false; // sweep-level stale not exposed yet
+        const counts = sw.status_counts ?? {};
+        if ((counts[filter] ?? 0) === 0) return false;
+      }
+      return true;
+    });
+  }, [sweeps, sweep_studies, studyByUuid, search, filter, studyFilter]);
+}
+
+function useMemoSorted(
+  sweeps: SweepInfo[],
+  sort: { col: SortCol; dir: SortDir },
+) {
+  return useMemo(() => {
+    const rows = [...sweeps];
+    if (sort.dir === null) return rows;
+    rows.sort((a, b) => {
+      const av = sortValue(a, sort.col);
+      const bv = sortValue(b, sort.col);
+      if (av === bv) return 0;
+      if (av === null || av === undefined) return 1;
+      if (bv === null || bv === undefined) return -1;
+      const cmp =
+        typeof av === "number" && typeof bv === "number"
+          ? av - bv
+          : String(av).localeCompare(String(bv));
+      return sort.dir === "asc" ? cmp : -cmp;
+    });
+    return rows;
+  }, [sweeps, sort]);
+}
+
+function sortValue(sw: SweepInfo, col: SortCol): number | string | null {
+  switch (col) {
+    case "name":   return sw.name;
+    case "params": return sw.parameter_keys.join(",");
+    case "runs":   return sw.n_runs;
+    case "stale":  return 0;
+  }
+}
+
+// ─── Empty state ─────────────────────────────────────────────────────────────
+
+function EmptyState() {
+  return (
+    <section className="py-16 text-center border border-rule">
+      <div className="eyebrow text-ink-fade mb-2">no sweeps yet</div>
+      <p className="text-ink-soft text-[13.5px]">
+        Create a sweep via the Python SDK to populate this catalogue.
+      </p>
+      <pre className="mono text-[12px] text-ink-soft mt-4 inline-block text-left leading-relaxed">
+        cat = Catalogue.open(".")
+        <br />
+        sweep = cat.create_sweep(...)
+      </pre>
+    </section>
   );
 }

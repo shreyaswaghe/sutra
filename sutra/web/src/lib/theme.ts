@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 
-type Theme = "light" | "dark";
+export type Theme = "light" | "sepia" | "dark";
+export const THEMES: Theme[] = ["light", "sepia", "dark"];
 const KEY = "sutra:theme";
 
 function read(): Theme {
   if (typeof window === "undefined") return "light";
   const stored = window.localStorage.getItem(KEY);
-  if (stored === "light" || stored === "dark") return stored;
+  if (stored === "light" || stored === "sepia" || stored === "dark") return stored;
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches
     ? "dark"
     : "light";
@@ -14,8 +15,9 @@ function read(): Theme {
 
 function apply(theme: Theme) {
   const root = document.documentElement;
-  root.classList.toggle("dark", theme === "dark");
-  root.style.colorScheme = theme;
+  root.classList.remove("sepia", "dark");
+  if (theme === "sepia" || theme === "dark") root.classList.add(theme);
+  root.style.colorScheme = theme === "dark" ? "dark" : "light";
 }
 
 export function useTheme() {
@@ -31,9 +33,8 @@ export function useTheme() {
     apply(read());
   }, []);
 
-  return {
-    theme,
-    toggle: () => setTheme((t) => (t === "light" ? "dark" : "light")),
-    set: setTheme,
-  };
+  const cycle = () =>
+    setTheme((t) => THEMES[(THEMES.indexOf(t) + 1) % THEMES.length]);
+
+  return { theme, set: setTheme, cycle };
 }

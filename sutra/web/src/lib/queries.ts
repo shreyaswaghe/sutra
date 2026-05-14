@@ -25,6 +25,13 @@ export function useSweepRuns(id: number) {
   return useQuery({ queryKey: qk.sweepRuns(id), queryFn: () => api.sweepRuns(id) });
 }
 
+export function useSweepDetail(id: number) {
+  return useQuery({
+    queryKey: ["sweep", id, "detail"] as const,
+    queryFn: () => api.sweepDetail(id),
+  });
+}
+
 export function useStudy(uuid: string) {
   return useQuery({ queryKey: qk.study(uuid), queryFn: () => api.study(uuid) });
 }

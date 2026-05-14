@@ -3,26 +3,27 @@
 @tailwind utilities;
 
 @layer base {
+  /* ── LIGHT (default) — clean white with cool greys ────────────────────
+     Highest contrast option. Use when you want maximum readability for
+     dense data. */
   :root {
-    /* Paper / ink palette inspired by Tufte and Edward Bell's scientific
-       typography. Near-monochrome with a single saturated accent. */
-    --paper:        46 30% 96%;        /* #FAF8F4 — warm cream */
-    --paper-2:      40 22% 92%;        /* slightly darker for cards */
-    --ink:          0 0% 11%;          /* #1C1C1C */
-    --ink-soft:     0 0% 35%;          /* secondary text */
-    --ink-fade:     0 0% 55%;          /* tertiary text */
-    --rule:         0 0% 80%;          /* hairline */
-    --rule-strong:  0 0% 55%;
-    --accent:       9 78% 44%;         /* #C4351C — deep rust */
-    --accent-tint:  9 78% 92%;
-    --positive:     150 35% 30%;       /* dark forest */
-    --warning:      35 85% 42%;        /* amber */
-    --status-running:    220 70% 45%;
-    --status-completed:  150 35% 30%;
-    --status-harvested:  150 50% 25%;
-    --status-failed:     0 60% 38%;
+    --paper:        0 0% 99%;          /* near-white */
+    --paper-2:      0 0% 96%;          /* row hover / cards */
+    --ink:          0 0% 8%;           /* near-black */
+    --ink-soft:     220 4% 28%;        /* secondary text — AA-strong */
+    --ink-fade:     220 4% 46%;        /* tertiary — still AA at 14px+ */
+    --rule:         220 6% 86%;        /* visible hairline */
+    --rule-strong:  220 4% 55%;
+    --accent:       9 78% 42%;
+    --accent-tint:  9 70% 92%;
+    --positive:     150 38% 28%;
+    --warning:      35 88% 40%;
+    --status-running:    220 75% 42%;
+    --status-completed:  150 38% 28%;
+    --status-harvested:  150 55% 24%;
+    --status-failed:     0 65% 40%;
     --status-pending:    0 0% 50%;
-    --status-submitted:  195 60% 40%;
+    --status-submitted:  195 65% 36%;
 
     /* Map shadcn tokens to our palette so unstyled components inherit */
     --background:           var(--paper);
@@ -46,43 +47,48 @@
     --radius:               2px;
   }
 
-  .dark {
-    --paper:        20 8% 9%;
-    --paper-2:      20 6% 13%;
-    --ink:          40 25% 92%;
-    --ink-soft:     40 12% 70%;
-    --ink-fade:     40 8% 50%;
-    --rule:         0 0% 25%;
-    --rule-strong:  0 0% 45%;
-    --accent:       9 80% 58%;
-    --accent-tint:  9 60% 18%;
-    --positive:     150 40% 60%;
-    --warning:      35 80% 60%;
-    --status-running:    220 70% 60%;
-    --status-completed:  150 35% 55%;
-    --status-harvested:  150 50% 60%;
-    --status-failed:     0 65% 60%;
-    --status-pending:    0 0% 50%;
-    --status-submitted:  195 60% 60%;
+  /* ── SEPIA — true-sepia warm grey, no yellow.
+     Hue is red-orange (20°) — closer to actual sepia photography — at very
+     low saturation so the paper reads as a warm-tinted neutral, not cream. */
+  .sepia {
+    --paper:        20 5% 91%;         /* warm-grey off-white */
+    --paper-2:      20 4% 87%;
+    --ink:          20 12% 10%;        /* warm near-black */
+    --ink-soft:     20 8% 26%;
+    --ink-fade:     20 4% 43%;
+    --rule:         20 4% 75%;
+    --rule-strong:  20 3% 50%;
+    --accent:       9 75% 40%;
+    --accent-tint:  9 55% 85%;
+    --positive:     150 38% 26%;
+    --warning:      35 70% 38%;
+    --status-running:    220 70% 40%;
+    --status-completed:  150 38% 26%;
+    --status-harvested:  150 55% 22%;
+    --status-failed:     0 60% 36%;
+    --status-pending:    20 3% 44%;
+    --status-submitted:  195 65% 34%;
+  }
 
-    --background:           var(--paper);
-    --foreground:           var(--ink);
-    --card:                 var(--paper-2);
-    --card-foreground:      var(--ink);
-    --popover:              var(--paper-2);
-    --popover-foreground:   var(--ink);
-    --primary:              var(--ink);
-    --primary-foreground:   var(--paper);
-    --secondary:            var(--paper-2);
-    --secondary-foreground: var(--ink);
-    --muted:                var(--paper-2);
-    --muted-foreground:     var(--ink-fade);
-    --accent-bg:            var(--accent);
-    --destructive:          var(--accent);
-    --destructive-foreground: var(--paper);
-    --border:               var(--rule);
-    --input:                var(--rule);
-    --ring:                 var(--accent);
+  /* ── DARK — warm dark with lifted greys for readability. */
+  .dark {
+    --paper:        20 7% 8%;          /* #15130F */
+    --paper-2:      20 6% 12%;
+    --ink:          40 22% 94%;
+    --ink-soft:     40 14% 74%;        /* lifted secondary */
+    --ink-fade:     40 8% 58%;
+    --rule:         30 5% 22%;
+    --rule-strong:  30 5% 42%;
+    --accent:       9 84% 63%;
+    --accent-tint:  9 55% 18%;
+    --positive:     150 42% 64%;
+    --warning:      35 82% 64%;
+    --status-running:    220 75% 66%;
+    --status-completed:  150 38% 60%;
+    --status-harvested:  150 50% 62%;
+    --status-failed:     0 65% 62%;
+    --status-pending:    40 8% 58%;
+    --status-submitted:  195 65% 62%;
   }
 }
 
@@ -102,6 +108,11 @@
     font-feature-settings: "ss01", "ss02", "cv11";
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    /* Faint graph-paper dot grid — subtle research-notebook texture. */
+    background-image:
+      radial-gradient(circle, hsl(var(--ink) / 0.05) 0.7px, transparent 0.7px);
+    background-size: 14px 14px;
+    background-position: -1px -1px;
   }
 
   ::selection {

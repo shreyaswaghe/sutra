@@ -1,14 +1,15 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCatalogueSummary } from "@/lib/queries";
-import { useTheme } from "@/lib/theme";
+import { useTheme, type Theme } from "@/lib/theme";
+import { cn } from "@/lib/utils";
 
 export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-screen flex flex-col bg-paper text-ink">
       <TopBar />
       <main className="flex-1">
-        <div className="mx-auto max-w-[1280px] px-8 py-10">{children}</div>
+        <div className="px-6 py-6">{children}</div>
       </main>
       <Footer />
     </div>
@@ -23,7 +24,7 @@ function TopBar() {
 
   return (
     <header className="border-b border-rule bg-paper">
-      <div className="mx-auto max-w-[1280px] px-8 h-14 flex items-center gap-8">
+      <div className="px-6 h-12 flex items-center gap-8">
         <Link
           to="/"
           className="flex items-baseline gap-2.5 group"
@@ -66,52 +67,74 @@ function TopBar() {
 }
 
 function ThemeToggle() {
-  const { theme, toggle } = useTheme();
-  const dark = theme === "dark";
-  return (
-    <button
-      onClick={toggle}
-      aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
-      title={dark ? "Switch to light mode" : "Switch to dark mode"}
-      className="
-        flex items-center justify-center
-        w-7 h-7 -mr-1
-        border border-rule text-ink-soft
-        hover:text-ink hover:border-ink-soft
-        transition-colors
-      "
-    >
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      >
-        {dark ? (
-          // Sun glyph
-          <g>
-            <circle cx="8" cy="8" r="3" />
-            <line x1="8" y1="1.5" x2="8" y2="3" />
-            <line x1="8" y1="13" x2="8" y2="14.5" />
-            <line x1="1.5" y1="8" x2="3" y2="8" />
-            <line x1="13" y1="8" x2="14.5" y2="8" />
-            <line x1="3.4" y1="3.4" x2="4.5" y2="4.5" />
-            <line x1="11.5" y1="11.5" x2="12.6" y2="12.6" />
-            <line x1="3.4" y1="12.6" x2="4.5" y2="11.5" />
-            <line x1="11.5" y1="4.5" x2="12.6" y2="3.4" />
-          </g>
-        ) : (
-          // Crescent moon
+  const { theme, set } = useTheme();
+  const options: { value: Theme; label: string; icon: React.ReactNode }[] = [
+    {
+      value: "light",
+      label: "Light",
+      icon: (
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <circle cx="8" cy="8" r="3" />
+          <line x1="8" y1="1.5" x2="8" y2="3" />
+          <line x1="8" y1="13" x2="8" y2="14.5" />
+          <line x1="1.5" y1="8" x2="3" y2="8" />
+          <line x1="13" y1="8" x2="14.5" y2="8" />
+          <line x1="3.4" y1="3.4" x2="4.5" y2="4.5" />
+          <line x1="11.5" y1="11.5" x2="12.6" y2="12.6" />
+          <line x1="3.4" y1="12.6" x2="4.5" y2="11.5" />
+          <line x1="11.5" y1="4.5" x2="12.6" y2="3.4" />
+        </svg>
+      ),
+    },
+    {
+      value: "sepia",
+      label: "Sepia",
+      // open-book glyph
+      icon: (
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+          <path d="M2 3.5h4.5a1.5 1.5 0 0 1 1.5 1.5v8a1 1 0 0 1-1-1V4.5a1 1 0 0 0-1-1H2v9" />
+          <path d="M14 3.5H9.5A1.5 1.5 0 0 0 8 5v8a1 1 0 0 0 1-1V4.5a1 1 0 0 1 1-1h4v9" />
+        </svg>
+      ),
+    },
+    {
+      value: "dark",
+      label: "Dark",
+      icon: (
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
           <path
             d="M13 9.6A5.5 5.5 0 0 1 6.4 3a5.5 5.5 0 1 0 6.6 6.6z"
             fill="currentColor"
-            stroke="none"
           />
-        )}
-      </svg>
-    </button>
+        </svg>
+      ),
+    },
+  ];
+  return (
+    <div className="inline-flex border border-rule" role="group" aria-label="Theme">
+      {options.map((o, i) => {
+        const active = theme === o.value;
+        return (
+          <button
+            key={o.value}
+            onClick={() => set(o.value)}
+            aria-label={`${o.label} mode`}
+            aria-pressed={active}
+            title={`${o.label} mode`}
+            className={cn(
+              "flex items-center justify-center w-7 h-7",
+              "transition-colors",
+              i > 0 && "border-l border-rule",
+              active
+                ? "bg-paper-2 text-ink"
+                : "text-ink-fade hover:text-ink hover:bg-paper-2/60",
+            )}
+          >
+            {o.icon}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -135,7 +158,7 @@ function NavLink({ to, label, active }: { to: string; label: string; active: boo
 function Footer() {
   return (
     <footer className="border-t border-rule">
-      <div className="mx-auto max-w-[1280px] px-8 h-10 flex items-center justify-between mono text-[10.5px] text-ink-fade tracking-wide uppercase">
+      <div className="px-6 h-8 flex items-center justify-between mono text-[10.5px] text-ink-fade tracking-wide uppercase">
         <span>SUTRA · research catalogue</span>
         <span>v0.x · phase 3 in progress</span>
       </div>

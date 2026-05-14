@@ -144,6 +144,57 @@ def sweep_summary(sweep_id: int):
     return _store.list_scalar_values_for_sweep(sweep_id)
 
 
+@router.get("/sweeps/{sweep_id}/detail")
+def sweep_detail(sweep_id: int):
+    """One-shot payload for the Sweep Detail page.
+
+    Includes sweep metadata, the visible observable list, all runs with
+    parameters + scalar values separated, and the studies this sweep belongs to.
+    """
+    sweep = _store.get_sweep(sweep_id)
+    if sweep is None:
+        raise HTTPException(404, "Sweep not found")
+    observables = _store.list_observables(sweep_id)
+    obs_by_id = {o.id: o for o in observables}
+    runs = _store.list_runs(sweep_id)
+
+    values_by_run: dict[int, dict[str, float]] = {r.id: {} for r in runs}
+    for r in runs:
+        for v in _store.list_values_for_run(r.id):
+            if v.scalar_value is None:
+                continue
+            obs = obs_by_id.get(v.observable_id)
+            if obs is None:
+                continue
+            values_by_run[r.id][obs.name] = v.scalar_value
+
+    run_payload = [
+        {
+            "id": r.id,
+            "uuid": r.uuid,
+            "status": r.status.value,
+            "parameters": r.parameters,
+            "scalars": values_by_run.get(r.id, {}),
+            "tags": r.tags,
+            "notes": r.notes,
+            "bookmarked": r.bookmarked,
+            "is_stale": r.is_stale,
+            "started_at": r.started_at,
+            "completed_at": r.completed_at,
+        }
+        for r in runs
+    ]
+
+    studies_for_sweep = _store.list_studies_for_sweep(sweep_id)
+
+    return {
+        "sweep": sweep,
+        "observables": observables,
+        "runs": run_payload,
+        "studies": studies_for_sweep,
+    }
+
+
 # ── Runs ──────────────────────────────────────────────────────────────────
 
 @router.post("/runs")

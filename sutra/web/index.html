@@ -12,19 +12,20 @@
     />
     <script>
       // Apply theme synchronously before first paint to avoid a flash of
-      // light mode on dark-preferred systems.
+      // light mode on dark-preferred systems. Supports light / sepia / dark.
       (function () {
         try {
           var stored = localStorage.getItem("sutra:theme");
-          var dark =
-            stored === "dark" ||
-            (!stored &&
-              window.matchMedia &&
-              window.matchMedia("(prefers-color-scheme: dark)").matches);
-          if (dark) {
-            document.documentElement.classList.add("dark");
-            document.documentElement.style.colorScheme = "dark";
+          var theme = stored;
+          if (theme !== "light" && theme !== "sepia" && theme !== "dark") {
+            theme = window.matchMedia &&
+                    window.matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
           }
+          var root = document.documentElement;
+          if (theme === "sepia" || theme === "dark") root.classList.add(theme);
+          root.style.colorScheme = theme === "dark" ? "dark" : "light";
         } catch (e) {}
       })();
     </script>
