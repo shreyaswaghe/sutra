@@ -10,6 +10,7 @@ import { HomePage } from "@/routes/HomePage";
 import { SweepDetailPage } from "@/routes/SweepDetailPage";
 import { RunDetailPage } from "@/routes/RunDetailPage";
 import { PlotsIndexPage } from "@/routes/PlotsIndexPage";
+import { PlotDetailPage } from "@/routes/PlotDetailPage";
 
 interface RouterContext {
   queryClient: QueryClient;
@@ -47,9 +48,16 @@ const plotsIndexRoute = createRoute({
   component: PlotsIndexPage,
 });
 
+const plotDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/plots/$plotId",
+  component: PlotDetailPage,
+});
+
 export const routeTree = rootRoute.addChildren([
   homeRoute,
   sweepDetailRoute,
   runDetailRoute,
   plotsIndexRoute,
+  plotDetailRoute,
 ]);

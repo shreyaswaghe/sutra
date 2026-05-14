@@ -1,10 +1,12 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSweepDetail } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
 import { StatusDot } from "@/components/StatusDot";
 import { CopyButton } from "@/components/CopyButton";
 import type { Observable, RunRow } from "@/lib/api";
+import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { fmtNumber } from "@/lib/notation";
 import { useDblCopy } from "@/lib/useDblCopy";
@@ -114,6 +116,83 @@ function PlotsSection({
     defaultPlots,
   );
 
+  // Two-state model:
+  //   1. Scratch — title is local-only, lives in localStorage. The plot exists
+  //      on this sweep page and nowhere else.
+  //   2. Named — promoted via an explicit "save" button. Mirrored as a
+  //      NamedPlot row, gets a /plots/<uuid> detail page, appears in /plots.
+  //
+  // Once promoted, edits (title, axes, filter, etc.) sync to the server
+  // automatically. If the named plot is deleted elsewhere, the next sync 404s
+  // and we drop the local namedPlotUuid — the card reverts to scratch.
+  const qc = useQueryClient();
+  const syncTimers = useRef<Map<string, number>>(new Map());
+
+  function configForServer(cfg: PlotConfig): Record<string, unknown> {
+    const { namedPlotUuid: _np, id: _id, ...rest } = cfg;
+    return rest;
+  }
+
+  async function syncNamed(cfg: PlotConfig) {
+    if (!cfg.namedPlotUuid) return;
+    const name = (cfg.title ?? "").trim();
+    const patch: Parameters<typeof api.updateNamedPlot>[1] = {
+      config: configForServer(cfg),
+    };
+    if (name) patch.name = name;
+    try {
+      await api.updateNamedPlot(cfg.namedPlotUuid, patch);
+      qc.invalidateQueries({ queryKey: ["named-plots"] });
+      qc.invalidateQueries({ queryKey: ["named-plots", cfg.namedPlotUuid] });
+    } catch (e) {
+      // Server says the named plot is gone — orphan the local card.
+      const msg = String(e);
+      if (msg.includes("404")) {
+        setPlots((prev) =>
+          prev.map((p) =>
+            p.id === cfg.id ? { ...p, namedPlotUuid: null } : p,
+          ),
+        );
+      }
+    }
+  }
+
+  function scheduleSync(cfg: PlotConfig) {
+    if (!cfg.namedPlotUuid) return; // scratch plots don't talk to the server
+    const existing = syncTimers.current.get(cfg.id);
+    if (existing) window.clearTimeout(existing);
+    const t = window.setTimeout(() => {
+      syncTimers.current.delete(cfg.id);
+      syncNamed(cfg);
+    }, 600);
+    syncTimers.current.set(cfg.id, t);
+  }
+
+  async function promote(id: string) {
+    const cfg = plots.find((p) => p.id === id);
+    if (!cfg) return;
+    const name = (cfg.title ?? "").trim();
+    if (!name) {
+      window.alert("Give the plot a title before saving as named.");
+      return;
+    }
+    try {
+      const created = await api.createNamedPlot({
+        name,
+        config: configForServer(cfg),
+        sweep_id: sweepId,
+      });
+      setPlots((prev) =>
+        prev.map((p) =>
+          p.id === id ? { ...p, namedPlotUuid: created.uuid } : p,
+        ),
+      );
+      qc.invalidateQueries({ queryKey: ["named-plots"] });
+    } catch (e) {
+      window.alert(`Could not save named plot: ${e}`);
+    }
+  }
+
   function addPlot() {
     if (cols.length < 2) return;
     const firstScalar = cols.find((c) => c.kind === "scalar") ?? cols[1];
@@ -131,9 +210,12 @@ function PlotsSection({
 
   function update(id: string, next: PlotConfig) {
     setPlots((prev) => prev.map((p) => (p.id === id ? next : p)));
+    scheduleSync(next);
   }
 
   function remove(id: string) {
+    // Local-only — the named plot stays in /plots and can still be re-opened
+    // via that URL. Explicit deletion is on the detail page.
     setPlots((prev) => prev.filter((p) => p.id !== id));
   }
 
@@ -183,6 +265,7 @@ function PlotsSection({
                 cols={cols}
                 onChange={(next) => update(cfg.id, next)}
                 onRemove={() => remove(cfg.id)}
+                onSave={() => promote(cfg.id)}
               />
             ))}
           </Suspense>

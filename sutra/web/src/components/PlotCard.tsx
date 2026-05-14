@@ -24,6 +24,12 @@ interface PlotCardProps {
   cols: ColumnOption[];
   onChange: (next: PlotConfig) => void;
   onRemove: () => void;
+  /** Promote a scratch plot to a named plot. Optional — when omitted (e.g. on
+   *  the /plots/$uuid detail page) the save affordance is hidden. */
+  onSave?: () => void;
+  /** Optional: link target for the "named ↗" prompt when this card has been
+   *  promoted to a named plot. Defaults to /plots/$uuid. */
+  namedPlotHref?: string;
 }
 
 const KIND_OPTIONS: { value: PlotKind; label: string }[] = [
@@ -43,7 +49,15 @@ const HEIGHT_PX: Record<NonNullable<PlotConfig["height"]>, number> = {
   L: 480,
 };
 
-export function PlotCard({ config, runs, cols, onChange, onRemove }: PlotCardProps) {
+export function PlotCard({
+  config,
+  runs,
+  cols,
+  onChange,
+  onRemove,
+  onSave,
+  namedPlotHref,
+}: PlotCardProps) {
   const colsByKey = useMemo(() => {
     const map: Record<string, ColumnOption> = {};
     for (const c of cols) map[c.key] = c;
@@ -118,12 +132,45 @@ export function PlotCard({ config, runs, cols, onChange, onRemove }: PlotCardPro
   return (
     <div className="border border-rule bg-paper">
       <header className="px-3 py-1.5 border-b border-rule bg-paper-2/40">
-        {/* Editable title above the controls. */}
-        <TitleInput
-          value={config.title ?? ""}
-          placeholder={autoTitle()}
-          onChange={(t) => onChange({ ...config, title: t })}
-        />
+        {/* Editable title above the controls. Save / "named" affordance to the right. */}
+        <div className="flex items-baseline gap-2">
+          <div className="flex-1 min-w-0">
+            <TitleInput
+              value={config.title ?? ""}
+              placeholder={autoTitle()}
+              onChange={(t) => onChange({ ...config, title: t })}
+            />
+          </div>
+          {config.namedPlotUuid ? (
+            <a
+              href={namedPlotHref ?? `/plots/${config.namedPlotUuid}`}
+              className="mono text-[10px] uppercase tracking-wider text-accent hover:underline decoration-dotted underline-offset-2 whitespace-nowrap"
+              title="This plot is saved as a named plot — click to open the detail view"
+            >
+              named ↗
+            </a>
+          ) : (
+            onSave && (
+              <button
+                onClick={onSave}
+                disabled={!(config.title ?? "").trim()}
+                className={cn(
+                  "mono text-[10px] uppercase tracking-wider whitespace-nowrap transition-colors",
+                  (config.title ?? "").trim()
+                    ? "text-ink-fade hover:text-accent cursor-pointer"
+                    : "text-ink-fade/40 cursor-not-allowed",
+                )}
+                title={
+                  (config.title ?? "").trim()
+                    ? "Save as a named (catalogue-wide) plot"
+                    : "Give the plot a title first"
+                }
+              >
+                save ↑
+              </button>
+            )
+          )}
+        </div>
         {/* Row 1 — axes, kind, count, export, remove */}
         <div className="flex items-center gap-2 flex-wrap mt-1">
           <AxisSelect

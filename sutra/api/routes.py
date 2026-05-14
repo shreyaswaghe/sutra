@@ -630,6 +630,151 @@ def list_stale_artifacts(kind: str | None = None):
     return _store.list_stale(_catalogue_id, kinds=kinds)
 
 
+# ── Named plots ───────────────────────────────────────────────────────────
+
+class CreateNamedPlotRequest(BaseModel):
+    name: str
+    config: dict
+    sweep_id: int | None = None    # initial source (the sweep it was promoted from)
+
+
+class UpdateNamedPlotRequest(BaseModel):
+    name: str | None = None
+    config: dict | None = None
+    sweep_ids: list[int] | None = None    # replace source list
+
+
+def _serialize_named_plot(p) -> dict:
+    """Plain dict with config parsed from JSON and refs included."""
+    refs = _store.list_plot_refs(p.id)
+    return {
+        "id": p.id,
+        "uuid": p.uuid,
+        "name": p.name,
+        "config": json.loads(p.config_json) if p.config_json else {},
+        "bookmarked": p.bookmarked,
+        "is_stale": p.is_stale,
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+        "updated_at": p.updated_at.isoformat() if p.updated_at else None,
+        "sources": [
+            {"sweep_id": r.sweep_id, "label": r.label}
+            for r in refs
+            if r.sweep_id is not None
+        ],
+    }
+
+
+@router.get("/named-plots")
+def list_named_plots_route():
+    """List all named plots in the catalogue with their config + sources."""
+    if _catalogue_id is None:
+        raise HTTPException(404, "No catalogue bound")
+    plots = _store.list_named_plots(_catalogue_id)
+    return [_serialize_named_plot(p) for p in plots]
+
+
+@router.post("/named-plots")
+def create_named_plot_route(req: CreateNamedPlotRequest):
+    """Create a new named plot. If sweep_id is given, attach as the source."""
+    if _catalogue_id is None:
+        raise HTTPException(404, "No catalogue bound")
+    plot = _store.create_named_plot(_catalogue_id, req.name, req.config)
+    if req.sweep_id is not None:
+        _store.set_plot_refs(plot.id, [{"sweep_id": req.sweep_id}])
+    return _serialize_named_plot(_store.get_named_plot(plot.uuid))
+
+
+@router.get("/named-plots/{uuid}")
+def get_named_plot_route(uuid: str):
+    """Fetch a named plot + its sources + the runs/observables those sources contribute."""
+    plot = _store.get_named_plot(uuid)
+    if plot is None:
+        raise HTTPException(404, "Named plot not found")
+    refs = _store.list_plot_refs(plot.id)
+
+    sources: list[dict] = []
+    runs_payload: list[dict] = []
+    observables: dict[int, object] = {}
+
+    for ref in refs:
+        if ref.sweep_id is None:
+            continue
+        sweep = _store.get_sweep(ref.sweep_id)
+        if sweep is None:
+            continue
+        sources.append({
+            "sweep": sweep,
+            "parameter_schema": sweep.parameter_schema,
+        })
+        sweep_obs = _store.list_observables(sweep.id)
+        obs_by_id = {o.id: o for o in sweep_obs}
+        for o in sweep_obs:
+            observables[o.id] = o
+        runs = _store.list_runs(sweep.id)
+        for r in runs:
+            scalars: dict[str, float] = {}
+            for v in _store.list_values_for_run(r.id):
+                if v.scalar_value is None:
+                    continue
+                obs = obs_by_id.get(v.observable_id)
+                if obs is None:
+                    continue
+                scalars[obs.name] = v.scalar_value
+            runs_payload.append({
+                "id": r.id,
+                "uuid": r.uuid,
+                "sweep_uuid": sweep.uuid,
+                "status": r.status.value,
+                "parameters": r.parameters,
+                "scalars": scalars,
+                "tags": r.tags,
+                "notes": r.notes,
+                "bookmarked": r.bookmarked,
+                "is_stale": r.is_stale,
+                "started_at": r.started_at,
+                "completed_at": r.completed_at,
+            })
+
+    return {
+        **_serialize_named_plot(plot),
+        "sources_detail": sources,
+        "runs": runs_payload,
+        "observables": list(observables.values()),
+    }
+
+
+@router.patch("/named-plots/{uuid}")
+def update_named_plot_route(uuid: str, req: UpdateNamedPlotRequest):
+    plot = _store.get_named_plot(uuid)
+    if plot is None:
+        raise HTTPException(404, "Named plot not found")
+    if req.config is not None:
+        _store.update_named_plot_config_by_id(plot.id, req.config)
+    if req.name is not None and req.name != plot.name:
+        # Re-use upsert with the same uuid to rename.
+        _store.upsert_named_plot(
+            _catalogue_id, req.name,
+            _json.loads(plot.config_json) if plot.config_json else {},
+            bookmarked=plot.bookmarked,
+            db_id=plot.uuid,
+        )
+    if req.sweep_ids is not None:
+        _store.set_plot_refs(
+            plot.id,
+            [{"sweep_id": s} for s in req.sweep_ids],
+        )
+    return _serialize_named_plot(_store.get_named_plot(uuid))
+
+
+@router.delete("/named-plots/{uuid}")
+def delete_named_plot_route(uuid: str):
+    plot = _store.get_named_plot(uuid)
+    if plot is None:
+        raise HTTPException(404, "Named plot not found")
+    _store.delete_named_plot(uuid)
+    return {"ok": True}
+
+
 # ── SSE event stream ──────────────────────────────────────────────────────
 
 @router.get("/llm/config")

@@ -46,3 +46,18 @@ export function useRunDetail(id: number) {
     queryFn: () => api.runDetail(id),
   });
 }
+
+export function useNamedPlots() {
+  return useQuery({
+    queryKey: ["named-plots"] as const,
+    queryFn: () => api.namedPlots(),
+  });
+}
+
+export function useNamedPlot(uuid: string) {
+  return useQuery({
+    queryKey: ["named-plots", uuid] as const,
+    queryFn: () => api.namedPlot(uuid),
+    enabled: !!uuid,
+  });
+}

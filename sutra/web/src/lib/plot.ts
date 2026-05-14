@@ -34,6 +34,9 @@ export interface PlotConfig {
   filter?: string;
   /** Card height preset. Default "M". */
   height?: "S" | "M" | "L";
+  /** When set, this plot is mirrored to a NamedPlot row in the catalogue.
+   *  Auto-promoted when the user types a real title. */
+  namedPlotUuid?: string | null;
 }
 
 /** Categorical palette for multi-Y traces. Picked to read well in both light

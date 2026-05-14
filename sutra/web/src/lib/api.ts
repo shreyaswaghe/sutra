@@ -166,6 +166,32 @@ export interface SweepDetail {
   studies: Study[];
 }
 
+export interface NamedPlotSource {
+  sweep_id: number;
+  label: string | null;
+}
+
+export interface NamedPlot {
+  id: number;
+  uuid: string;
+  name: string;
+  config: Record<string, unknown>;
+  bookmarked: boolean;
+  is_stale: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+  sources: NamedPlotSource[];
+}
+
+export interface NamedPlotDetail extends NamedPlot {
+  sources_detail: Array<{
+    sweep: Sweep;
+    parameter_schema: Record<string, unknown[]>;
+  }>;
+  runs: Array<RunRow & { sweep_uuid: string }>;
+  observables: Observable[];
+}
+
 export interface Resource {
   id: number;
   uuid: string;
@@ -251,13 +277,24 @@ async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
     },
   });
   if (!r.ok) {
-    let body: unknown = null;
-    try {
-      body = await r.json();
-    } catch {
-      body = await r.text();
-    }
-    throw new ApiError(`${r.status} ${r.statusText} — ${url}`, r.status, body);
+    // Read the body once as text; try JSON-decoding it so callers see
+    // structured errors when the server sent them, but never re-read the
+    // stream (the previous version called r.json() then r.text() on error,
+    // which threw "body stream already read").
+    const text = await r.text();
+    let body: unknown = text;
+    try { body = JSON.parse(text); } catch { /* keep as text */ }
+    const detail =
+      typeof body === "object" && body && "detail" in body
+        ? ` — ${String((body as { detail: unknown }).detail)}`
+        : text
+          ? ` — ${text.slice(0, 200)}`
+          : "";
+    throw new ApiError(
+      `${r.status} ${r.statusText}${detail}`,
+      r.status,
+      body,
+    );
   }
   if (r.status === 204) return undefined as T;
   return (await r.json()) as T;
@@ -292,4 +329,13 @@ export const api = {
       `/api/lineage?uuid=${encodeURIComponent(uuid)}` +
       `&direction=${direction}&max_depth=${maxDepth}`,
     ),
+
+  namedPlots: () => jsonFetch<NamedPlot[]>("/api/named-plots"),
+  namedPlot:  (uuid: string) => jsonFetch<NamedPlotDetail>(`/api/named-plots/${uuid}`),
+  createNamedPlot: (body: { name: string; config: Record<string, unknown>; sweep_id?: number | null }) =>
+    jsonFetch<NamedPlot>("/api/named-plots", { method: "POST", body: JSON.stringify(body) }),
+  updateNamedPlot: (uuid: string, patch: { name?: string; config?: Record<string, unknown>; sweep_ids?: number[] }) =>
+    jsonFetch<NamedPlot>(`/api/named-plots/${uuid}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  deleteNamedPlot: (uuid: string) =>
+    jsonFetch<{ ok: boolean }>(`/api/named-plots/${uuid}`, { method: "DELETE" }),
 };
