@@ -1,6 +1,7 @@
-// Minimal type shim for plotly.js-dist-min — re-export the full plotly.js
-// type surface, which @types/plotly.js provides.
-declare module "plotly.js-dist-min" {
+// Re-export the full plotly.js type surface for the trimmed bundles we ship
+// (cartesian-only). The runtime is missing 3D/geo traces but the types are
+// permissive — we only use scatter/heatmap which both bundles include.
+declare module "plotly.js-cartesian-dist-min" {
   import * as Plotly from "plotly.js";
   export = Plotly;
 }

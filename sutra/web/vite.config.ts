@@ -19,5 +19,16 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        // Pull the plotting libs into their own chunk. Plotly is ~4MB raw and
+        // ~1.4MB gzipped — it doesn't change between Sutra releases, so it
+        // should live in its own cacheable file rather than getting bundled
+        // into the PlotCard route chunk and re-downloaded on every app update.
+        manualChunks: {
+          plotly: ["plotly.js-cartesian-dist-min", "react-plotly.js", "react-plotly.js/factory"],
+        },
+      },
+    },
   },
 });

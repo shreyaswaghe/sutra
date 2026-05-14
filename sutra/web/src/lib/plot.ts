@@ -19,8 +19,11 @@ export type PlotKind = "scatter" | "line" | "heatmap" | "auto";
 export interface PlotConfig {
   id: string;
   x: string;        // column key
-  y: string;        // column key
-  /** Optional third column. Drives marker color, or for heatmaps the cell value. */
+  y: string;        // primary y series
+  /** Additional y series rendered on the same axes. Each gets a palette color. */
+  extraYs?: string[];
+  /** Optional third column. Drives marker color, or for heatmaps the cell value.
+   *  Ignored when extraYs is non-empty (palette takes priority). */
   color?: string | null;
   kind: PlotKind;
   title?: string;
@@ -29,7 +32,20 @@ export interface PlotConfig {
   yLog?: boolean;
   /** Plot-specific filter (substring match against uuid + parameters + scalars). */
   filter?: string;
+  /** Card height preset. Default "M". */
+  height?: "S" | "M" | "L";
 }
+
+/** Categorical palette for multi-Y traces. Picked to read well in both light
+ *  and dark themes — saturated but not garish. The first entry is the
+ *  primary accent so single-Y plots match the rest of the UI. */
+export const TRACE_PALETTE = [
+  "#B83018", // rust accent
+  "#1F6E8C", // deep teal
+  "#7A5C2E", // ochre
+  "#6B3A6F", // plum
+  "#3B5F39", // forest
+];
 
 /**
  * Build the list of column options visible to the plot pickers — parameters
@@ -170,88 +186,113 @@ export function buildFigure(
     return buildHeatmap(cfg, runs, xCol, yCol, cCol, theme);
   }
 
-  const xs: number[] = [];
-  const ys: number[] = [];
-  const cs: number[] = [];
-  const customdata: string[] = [];
-  for (const r of runs) {
-    const x = getValue(r, cfg.x);
-    const y = getValue(r, cfg.y);
-    if (x === null || y === null) continue;
-    xs.push(x);
-    ys.push(y);
-    customdata.push(r.uuid);
-    if (cfg.color) {
-      const c = getValue(r, cfg.color);
-      cs.push(c ?? NaN);
+  const allYs = [cfg.y, ...(cfg.extraYs ?? [])].filter(Boolean);
+  const isMultiY = allYs.length > 1;
+  // Color-by is ignored when multi-Y is in use — the palette dimension wins.
+  const colorActive = !isMultiY && !!cfg.color;
+
+  let totalPoints = 0;
+  const data: unknown[] = [];
+
+  allYs.forEach((yKey, idx) => {
+    const yColTrace = cols[yKey];
+    const xs: number[] = [];
+    const ys: number[] = [];
+    const cs: number[] = [];
+    const customdata: string[] = [];
+    for (const r of runs) {
+      const x = getValue(r, cfg.x);
+      const y = getValue(r, yKey);
+      if (x === null || y === null) continue;
+      xs.push(x);
+      ys.push(y);
+      customdata.push(r.uuid);
+      if (colorActive && cfg.color) {
+        const c = getValue(r, cfg.color);
+        cs.push(c ?? NaN);
+      }
     }
-  }
+    const sortIdx = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
+    const sortedX = sortIdx.map((i) => xs[i]);
+    const sortedY = sortIdx.map((i) => ys[i]);
+    const sortedCd = sortIdx.map((i) => customdata[i]);
+    const sortedC = colorActive ? sortIdx.map((i) => cs[i]) : null;
 
-  // Sort points by X so line plots don't ziggzag if runs were inserted out
-  // of axis order. Doesn't affect scatter visually.
-  const sortIdx = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
-  const sortedX = sortIdx.map((i) => xs[i]);
-  const sortedY = sortIdx.map((i) => ys[i]);
-  const sortedCd = sortIdx.map((i) => customdata[i]);
-  const sortedC  = cfg.color ? sortIdx.map((i) => cs[i]) : null;
+    const mode = inferMode(cfg, sortedX);
+    const traceColor = TRACE_PALETTE[idx % TRACE_PALETTE.length];
 
-  const mode = inferMode(cfg, sortedX);
-
-  const marker: Record<string, unknown> = {
-    size: 8,
-    line: { width: 0.5, color: theme.ink },
-  };
-  let colorbarTitle = "";
-  if (sortedC) {
-    marker.color = sortedC;
-    marker.colorscale = "Viridis";
-    marker.showscale = true;
-    marker.colorbar = {
-      title: {
-        text: axisLabel(cCol),
-        side: "right",
-        font: { size: 11, color: theme.ink },
-      },
-      tickfont: { color: theme.inkSoft },
-      thickness: 8,
-      outlinecolor: theme.rule,
-      outlinewidth: 1,
-      x: 1.0,
-      xanchor: "left",
-      len: 0.9,
+    const marker: Record<string, unknown> = {
+      size: 8,
+      line: { width: 0.5, color: theme.ink },
     };
-    colorbarTitle = axisLabel(cCol);
-  } else {
-    marker.color = theme.accent;
-  }
+    if (sortedC) {
+      marker.color = sortedC;
+      marker.colorscale = "Viridis";
+      marker.showscale = true;
+      marker.colorbar = {
+        title: {
+          text: axisLabel(cCol),
+          side: "right",
+          font: { size: 11, color: theme.ink },
+        },
+        tickfont: { color: theme.inkSoft },
+        thickness: 8,
+        outlinecolor: theme.rule,
+        outlinewidth: 1,
+        x: 1.0,
+        xanchor: "left",
+        len: 0.9,
+      };
+    } else {
+      marker.color = traceColor;
+    }
 
-  const hovertemplate =
-    `<b>${yCol?.label ?? "y"}</b>: %{y}<br>` +
-    `<b>${xCol?.label ?? "x"}</b>: %{x}<br>` +
-    (sortedC ? `<b>${cCol?.label ?? "c"}</b>: %{marker.color}<br>` : "") +
-    `<span style="font-family:monospace;font-size:11px">%{customdata}</span>` +
-    `<extra></extra>`;
+    const hovertemplate =
+      `<b>${yColTrace?.label ?? "y"}</b>: %{y}<br>` +
+      `<b>${xCol?.label ?? "x"}</b>: %{x}<br>` +
+      (sortedC ? `<b>${cCol?.label ?? "c"}</b>: %{marker.color}<br>` : "") +
+      `<span style="font-family:monospace;font-size:11px">%{customdata}</span>` +
+      `<extra></extra>`;
 
-  const data = [
-    {
+    data.push({
       x: sortedX,
       y: sortedY,
       mode,
       type: "scatter" as const,
+      name: yColTrace?.label ?? yKey,
       customdata: sortedCd,
       hovertemplate,
       marker,
-      line: { color: theme.accent, width: 1.5 },
-    },
-  ];
+      line: { color: traceColor, width: 1.5 },
+    });
+    totalPoints += sortedX.length;
+  });
 
-  const layout = commonLayout(theme, xCol, yCol, cfg.xLog, cfg.yLog);
-  if (sortedC) {
-    // Make room on the right for the colorbar.
+  // Y-axis label: single trace → its column label; multi-Y → blank (legend conveys it).
+  const yLabel = isMultiY ? undefined : yCol;
+  const layout = commonLayout(theme, xCol, yLabel, cfg.xLog, cfg.yLog);
+  if (colorActive) {
     (layout as { margin: { r: number } }).margin.r = 64;
   }
+  if (isMultiY) {
+    (layout as { showlegend: boolean }).showlegend = true;
+    // Sit the legend below the plot so it never occludes data. Pinned bottom-
+    // center, horizontal, with extra margin.b to make room.
+    (layout as { legend?: unknown }).legend = {
+      orientation: "h",
+      x: 0.5,
+      xanchor: "center",
+      y: -0.22,
+      yanchor: "top",
+      bgcolor: "rgba(0,0,0,0)",
+      bordercolor: theme.rule,
+      borderwidth: 0,
+      font: { size: 10.5, color: theme.ink, family: '"IBM Plex Mono", monospace' },
+    };
+    (layout as { margin: { b: number } }).margin.b = 64;
+  }
 
-  return { data, layout, nPoints: sortedX.length, colorbarTitle };
+  return { data, layout, nPoints: totalPoints, colorbarTitle: "" };
 }
 
 function buildHeatmap(

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import Plotly from "plotly.js-dist-min";
+import Plotly from "plotly.js-cartesian-dist-min";
 import createPlotComponent from "react-plotly.js/factory";
 import { useTheme } from "@/lib/theme";
 import {
@@ -33,6 +33,16 @@ const KIND_OPTIONS: { value: PlotKind; label: string }[] = [
   { value: "heatmap", label: "heatmap" },
 ];
 
+const MAX_EXTRA_YS = 3;
+// Heights tuned so even S is comfortably readable on its own — each card is
+// a standalone figure with chrome, not a trellis cell. Real facet/subplot
+// support is tracked in plans/ui_delight_ideas.md.
+const HEIGHT_PX: Record<NonNullable<PlotConfig["height"]>, number> = {
+  S: 260,
+  M: 340,
+  L: 480,
+};
+
 export function PlotCard({ config, runs, cols, onChange, onRemove }: PlotCardProps) {
   const colsByKey = useMemo(() => {
     const map: Record<string, ColumnOption> = {};
@@ -57,13 +67,20 @@ export function PlotCard({ config, runs, cols, onChange, onRemove }: PlotCardPro
   const plotRef = useRef<Plotly.PlotlyHTMLElement | null>(null);
   const [exportMenu, setExportMenu] = useState(false);
 
+  function autoTitle(): string {
+    const xLabel = colsByKey[config.x]?.label ?? "x";
+    const ys = [config.y, ...(config.extraYs ?? [])]
+      .map((k) => colsByKey[k]?.label ?? k);
+    if (ys.length > 1) return `${ys.join(", ")} vs ${xLabel}`;
+    return `${ys[0]} vs ${xLabel}`;
+  }
+  const titleText = config.title?.trim() || autoTitle();
+
   function exportAs(format: "svg" | "png") {
     if (!plotRef.current) return;
-    const xCol = colsByKey[config.x]?.label ?? "x";
-    const yCol = colsByKey[config.y]?.label ?? "y";
     Plotly.downloadImage(plotRef.current, {
       format,
-      filename: `${yCol}_vs_${xCol}`.replace(/[^a-z0-9._-]/gi, "_"),
+      filename: titleText.replace(/[^a-z0-9._-]/gi, "_"),
       width: 900,
       height: 600,
     });
@@ -74,6 +91,26 @@ export function PlotCard({ config, runs, cols, onChange, onRemove }: PlotCardPro
     ? { key: config.color, label: colsByKey[config.color]?.label ?? config.color }
     : { key: "", label: "none" };
 
+  const height = HEIGHT_PX[config.height ?? "M"];
+  const extraYs = config.extraYs ?? [];
+  const isMultiY = extraYs.length > 0;
+
+  function addExtraY() {
+    if (extraYs.length >= MAX_EXTRA_YS) return;
+    // Suggest the next scalar not already in use.
+    const used = new Set([config.y, ...extraYs]);
+    const next = cols.find((c) => c.kind === "scalar" && !used.has(c.key)) ?? cols[0];
+    onChange({ ...config, extraYs: [...extraYs, next.key] });
+  }
+  function setExtraY(i: number, v: string) {
+    const next = [...extraYs];
+    next[i] = v;
+    onChange({ ...config, extraYs: next });
+  }
+  function removeExtraY(i: number) {
+    onChange({ ...config, extraYs: extraYs.filter((_, idx) => idx !== i) });
+  }
+
   const filterActive = !!config.filter && config.filter.trim() !== "";
   const filterDropped = runs.length - filteredRuns.length;
   const filterError = parsed.error;
@@ -81,14 +118,38 @@ export function PlotCard({ config, runs, cols, onChange, onRemove }: PlotCardPro
   return (
     <div className="border border-rule bg-paper">
       <header className="px-3 py-1.5 border-b border-rule bg-paper-2/40">
+        {/* Editable title above the controls. */}
+        <TitleInput
+          value={config.title ?? ""}
+          placeholder={autoTitle()}
+          onChange={(t) => onChange({ ...config, title: t })}
+        />
         {/* Row 1 — axes, kind, count, export, remove */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap mt-1">
           <AxisSelect
             label="y"
             value={config.y}
             options={cols}
             onChange={(y) => onChange({ ...config, y })}
           />
+          {extraYs.map((ey, i) => (
+            <ExtraYChip
+              key={i}
+              value={ey}
+              options={cols}
+              onChange={(v) => setExtraY(i, v)}
+              onRemove={() => removeExtraY(i)}
+            />
+          ))}
+          {extraYs.length < MAX_EXTRA_YS && (
+            <button
+              onClick={addExtraY}
+              className="mono text-[10.5px] uppercase tracking-wider border border-rule h-6 px-1.5 text-ink-fade hover:text-ink hover:border-ink-soft leading-none transition-colors"
+              title="Add another y series"
+            >
+              + y
+            </button>
+          )}
           <span className="mono text-[11px] text-ink-fade">vs</span>
           <AxisSelect
             label="x"
@@ -96,14 +157,16 @@ export function PlotCard({ config, runs, cols, onChange, onRemove }: PlotCardPro
             options={cols}
             onChange={(x) => onChange({ ...config, x })}
           />
-          <AxisSelect
-            label="c"
-            value={colorOption.key}
-            options={cols}
-            allowNone
-            noneLabel="—"
-            onChange={(c) => onChange({ ...config, color: c || null })}
-          />
+          {!isMultiY && (
+            <AxisSelect
+              label="c"
+              value={colorOption.key}
+              options={cols}
+              allowNone
+              noneLabel="—"
+              onChange={(c) => onChange({ ...config, color: c || null })}
+            />
+          )}
           <KindSelect
             value={config.kind}
             onChange={(kind) => onChange({ ...config, kind })}
@@ -111,6 +174,10 @@ export function PlotCard({ config, runs, cols, onChange, onRemove }: PlotCardPro
           <span className="ml-auto mono text-[10.5px] text-ink-fade tabular">
             {figure.nPoints} pts
           </span>
+          <HeightSelect
+            value={config.height ?? "M"}
+            onChange={(h) => onChange({ ...config, height: h })}
+          />
           <ExportMenu
             open={exportMenu}
             setOpen={setExportMenu}
@@ -141,7 +208,7 @@ export function PlotCard({ config, runs, cols, onChange, onRemove }: PlotCardPro
           />
         </div>
       </header>
-      <div className="h-[260px]">
+      <div style={{ height }}>
         {figure.nPoints === 0 ? (
           <div className="h-full flex items-center justify-center text-[12px] text-ink-fade italic">
             no numeric points for this configuration
@@ -166,6 +233,66 @@ export function PlotCard({ config, runs, cols, onChange, onRemove }: PlotCardPro
           />
         )}
       </div>
+    </div>
+  );
+}
+
+// ─── Title input ─────────────────────────────────────────────────────────────
+
+function TitleInput({
+  value,
+  placeholder,
+  onChange,
+}: {
+  value: string;
+  placeholder: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <input
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+      spellCheck={false}
+      className={cn(
+        "block w-full bg-transparent border-none outline-none leading-tight",
+        "serif text-[14px] font-semibold text-ink",
+        "placeholder:font-normal placeholder:italic placeholder:text-ink-fade",
+        "focus:bg-paper-2/40 px-1 -mx-1 transition-colors",
+      )}
+      title="Plot title — used for exports. Leave empty for auto."
+    />
+  );
+}
+
+// ─── Height select ──────────────────────────────────────────────────────────
+
+function HeightSelect({
+  value,
+  onChange,
+}: {
+  value: NonNullable<PlotConfig["height"]>;
+  onChange: (v: NonNullable<PlotConfig["height"]>) => void;
+}) {
+  const options: NonNullable<PlotConfig["height"]>[] = ["S", "M", "L"];
+  return (
+    <div className="flex items-stretch border border-rule mono text-[10.5px] leading-none">
+      {options.map((h, i) => (
+        <button
+          key={h}
+          onClick={() => onChange(h)}
+          className={cn(
+            "px-1.5 py-0.5 transition-colors w-5 text-center",
+            i > 0 && "border-l border-rule",
+            value === h
+              ? "bg-paper-2 text-ink"
+              : "text-ink-fade hover:text-ink",
+          )}
+          title={`Plot height: ${h === "S" ? "small" : h === "M" ? "medium" : "large"}`}
+        >
+          {h}
+        </button>
+      ))}
     </div>
   );
 }
@@ -208,6 +335,50 @@ function AxisSelect({
         ))}
       </select>
     </label>
+  );
+}
+
+/** Compact chip for an additional Y series. Shows just the column label —
+ *  no "y2/y3/y4" prefix — and an inline × to remove. Click the label area to
+ *  swap the column. */
+function ExtraYChip({
+  value,
+  options,
+  onChange,
+  onRemove,
+}: {
+  value: string;
+  options: ColumnOption[];
+  onChange: (v: string) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <span className="inline-flex items-stretch border border-rule mono text-[10.5px] leading-none h-6">
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={cn(
+          "bg-paper-2/40 px-1.5 text-ink outline-none border-none",
+          "hover:bg-paper-2 focus:bg-paper-2 transition-colors",
+          "appearance-none cursor-pointer pr-3",
+        )}
+        title="Y series column"
+      >
+        {options.map((o) => (
+          <option key={o.key} value={o.key}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <button
+        onClick={onRemove}
+        className="border-l border-rule px-1.5 text-ink-fade hover:text-accent hover:bg-paper-2 transition-colors"
+        title="Remove this y series"
+        aria-label="Remove y series"
+      >
+        ×
+      </button>
+    </span>
   );
 }
 
