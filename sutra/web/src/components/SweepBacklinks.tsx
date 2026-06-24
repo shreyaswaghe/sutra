@@ -13,8 +13,8 @@ const NamedPlotThumb = lazy(() =>
  * detail page on /plots. This sweep page no longer constructs plots —
  * /plots is where plots live; sweeps just contribute data.
  */
-export function SweepBacklinks({ sweepId }: { sweepId: number }) {
-  const { data, isLoading, error } = useSweepNamedPlots(sweepId);
+export function SweepBacklinks({ sweepUuid }: { sweepUuid: string }) {
+  const { data, isLoading, error } = useSweepNamedPlots(sweepUuid);
 
   if (isLoading) {
     return (

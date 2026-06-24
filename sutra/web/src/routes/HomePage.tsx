@@ -554,8 +554,8 @@ function SweepTableRow({
       <td className="px-2 text-center text-ink-fade/50">{indent ? "↳" : "·"}</td>
       <td className="pl-2 pr-4 py-1.5">
         <Link
-          to="/sweeps/$sweepId"
-          params={{ sweepId: String(sweep.id) }}
+          to="/sweeps/$sweepUuid"
+          params={{ sweepUuid: sweep.uuid }}
           className="block group"
           title={sweep.description || sweep.name}
         >

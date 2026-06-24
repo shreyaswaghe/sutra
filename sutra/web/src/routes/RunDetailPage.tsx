@@ -13,9 +13,8 @@ const ArrayCard = lazy(() =>
 );
 
 export function RunDetailPage() {
-  const { runId } = useParams({ from: "/runs/$runId" });
-  const id = Number(runId);
-  const { data, isLoading, error } = useRunDetail(id);
+  const { runUuid } = useParams({ from: "/runs/$runUuid" });
+  const { data, isLoading, error } = useRunDetail(runUuid);
 
   if (isLoading) {
     return <div className="eyebrow text-ink-fade py-12">loading run…</div>;
@@ -23,7 +22,7 @@ export function RunDetailPage() {
   if (error || !data) {
     return (
       <div className="border border-rule p-6 mono text-sm">
-        Could not load run {runId}.
+        Could not load run {runUuid}.
         {error instanceof Error && (
           <div className="mt-2 text-ink-fade">{error.message}</div>
         )}
@@ -82,7 +81,7 @@ export function RunDetailPage() {
           >
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
               {arrays.map((v) => (
-                <ArrayCard key={v.value_uuid} runId={id} value={v} />
+                <ArrayCard key={v.value_uuid} runUuid={runUuid} value={v} />
               ))}
             </div>
           </Suspense>
@@ -166,8 +165,8 @@ function Header({
         <Link to="/" className="hover:text-accent transition-colors">sweeps</Link>
         <span className="text-ink-fade">/</span>
         <Link
-          to="/sweeps/$sweepId"
-          params={{ sweepId: String(sweep.id) }}
+          to="/sweeps/$sweepUuid"
+          params={{ sweepUuid: sweep.uuid }}
           className="hover:text-accent transition-colors"
         >
           {sweep.name}
@@ -244,10 +243,10 @@ function RunNavWidget({ nav }: { nav: RunNav }) {
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
       if (tag === "input" || tag === "textarea" || tag === "select") return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "ArrowLeft" && nav.prev_id !== null) {
-        navigate({ to: "/runs/$runId", params: { runId: String(nav.prev_id) } });
-      } else if (e.key === "ArrowRight" && nav.next_id !== null) {
-        navigate({ to: "/runs/$runId", params: { runId: String(nav.next_id) } });
+      if (e.key === "ArrowLeft" && nav.prev_uuid) {
+        navigate({ to: "/runs/$runUuid", params: { runUuid: nav.prev_uuid } });
+      } else if (e.key === "ArrowRight" && nav.next_uuid) {
+        navigate({ to: "/runs/$runUuid", params: { runUuid: nav.next_uuid } });
       }
     }
     window.addEventListener("keydown", onKey);
@@ -258,7 +257,7 @@ function RunNavWidget({ nav }: { nav: RunNav }) {
     <span className="inline-flex items-baseline gap-3 normal-case">
       <NavArrow
         dir="prev"
-        targetId={nav.prev_id}
+        targetUuid={nav.prev_uuid}
         title={nav.prev_uuid ? `← prev run · ${nav.prev_uuid}` : "no previous run"}
       />
       <span className="mono text-[11px] tabular text-ink-soft">
@@ -268,7 +267,7 @@ function RunNavWidget({ nav }: { nav: RunNav }) {
       </span>
       <NavArrow
         dir="next"
-        targetId={nav.next_id}
+        targetUuid={nav.next_uuid}
         title={nav.next_uuid ? `next run → · ${nav.next_uuid}` : "no next run"}
       />
     </span>
@@ -277,15 +276,15 @@ function RunNavWidget({ nav }: { nav: RunNav }) {
 
 function NavArrow({
   dir,
-  targetId,
+  targetUuid,
   title,
 }: {
   dir: "prev" | "next";
-  targetId: number | null;
+  targetUuid: string | null;
   title: string;
 }) {
   const arrow = dir === "prev" ? "←" : "→";
-  if (targetId === null) {
+  if (!targetUuid) {
     return (
       <span
         className="mono text-[14px] text-ink-fade/40 cursor-not-allowed leading-none"
@@ -298,8 +297,8 @@ function NavArrow({
   }
   return (
     <Link
-      to="/runs/$runId"
-      params={{ runId: String(targetId) }}
+      to="/runs/$runUuid"
+      params={{ runUuid: targetUuid }}
       className="mono text-[14px] text-ink hover:text-accent transition-colors leading-none"
       title={title}
     >

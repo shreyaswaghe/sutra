@@ -271,7 +271,6 @@ function SourcesSection({
               <SourceRow
                 key={sweep.uuid}
                 sweepUuid={sweep.uuid}
-                sweepId={sweep.id}
                 sweepName={sweep.name}
                 inPool={in_pool}
                 columnsMatch={columns_match}
@@ -288,7 +287,6 @@ function SourcesSection({
 
 function SourceRow({
   sweepUuid,
-  sweepId,
   sweepName,
   inPool,
   columnsMatch,
@@ -296,7 +294,6 @@ function SourceRow({
   onToggle,
 }: {
   sweepUuid: string;
-  sweepId: number;
   sweepName: string;
   inPool: boolean;
   columnsMatch: boolean;
@@ -326,8 +323,8 @@ function SourceRow({
     >
       <Checkbox checked={inPool} onChange={onToggle} />
       <Link
-        to="/sweeps/$sweepId"
-        params={{ sweepId: String(sweepId) }}
+        to="/sweeps/$sweepUuid"
+        params={{ sweepUuid }}
         className={cn(
           "serif text-[14px] font-medium transition-colors",
           inPool

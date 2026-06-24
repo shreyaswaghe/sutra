@@ -29,10 +29,10 @@ const PALETTE = [
  * renders when the sweep has at least one array_1d observable.
  */
 export function ArrayOverlayPlot({
-  sweepId,
+  sweepUuid,
   observables,
 }: {
-  sweepId: number;
+  sweepUuid: string;
   observables: Observable[];
 }) {
   const arrayObs = useMemo(
@@ -75,19 +75,19 @@ export function ArrayOverlayPlot({
           ))}
         </select>
       </div>
-      <Body sweepId={sweepId} observable={obs} />
+      <Body sweepUuid={sweepUuid} observable={obs} />
     </section>
   );
 }
 
 function Body({
-  sweepId,
+  sweepUuid,
   observable,
 }: {
-  sweepId: number;
+  sweepUuid: string;
   observable: Observable;
 }) {
-  const { data, isLoading, error } = useSweepArrays(sweepId, observable.name);
+  const { data, isLoading, error } = useSweepArrays(sweepUuid, observable.name);
   if (isLoading) {
     return (
       <div className="eyebrow text-ink-fade py-4">loading arrays…</div>
@@ -164,9 +164,8 @@ function OverlayChart({ batch }: { batch: SweepArrayBatch }) {
           .map(([k, v]) => `${k}=${v}`)
           .join(" · ");
         // Per-point customdata so onClick can resolve the run no matter
-        // which segment the cursor hits. A single tuple, repeated.
-        const tag: [string, number] = [run.run_uuid, run.run_id];
-        const customdata = xs.map(() => tag);
+        // which segment the cursor hits. A single uuid, repeated.
+        const customdata = xs.map(() => run.run_uuid);
         traces.push({
           x: xs,
           y: ys,
@@ -185,7 +184,7 @@ function OverlayChart({ batch }: { batch: SweepArrayBatch }) {
           hovertemplate:
             `<b>i</b>: %{x}<br><b>value</b>: %{y}<br>` +
             paramSummary +
-            `<extra>run #${run.run_id}</extra>`,
+            `<extra>${run.run_uuid}</extra>`,
         } as unknown as Plotly.Data);
       });
     });
@@ -300,11 +299,11 @@ function OverlayChart({ batch }: { batch: SweepArrayBatch }) {
           onClick={(e) => {
             // Click a curve → jump to that run's detail page via SPA nav.
             const point = e?.points?.[0] as unknown as
-              | { customdata?: [string, number] }
+              | { customdata?: string }
               | undefined;
-            const runId = point?.customdata?.[1];
-            if (typeof runId === "number") {
-              navigate({ to: "/runs/$runId", params: { runId: String(runId) } });
+            const runUuid = point?.customdata;
+            if (typeof runUuid === "string" && runUuid) {
+              navigate({ to: "/runs/$runUuid", params: { runUuid } });
             }
           }}
         />

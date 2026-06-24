@@ -20,14 +20,14 @@ const Plot = createPlotComponent(Plotly);
  *              compete with the comparison-grid story without adding much.
  */
 export function ArrayCard({
-  runId,
+  runUuid,
   value,
 }: {
-  runId: number;
+  runUuid: string;
   value: RunValue;
 }) {
   const colors = useThemeColors();
-  const { data, isLoading, error } = useRunArray(runId, value.observable_name);
+  const { data, isLoading, error } = useRunArray(runUuid, value.observable_name);
 
   return (
     <div className="border border-rule bg-paper">

@@ -59,7 +59,7 @@ export function PlotsIndexPage() {
         if (!x && seed.parameter_keys[0]) x = `p:${seed.parameter_keys[0]}`;
         if (!y) {
           try {
-            const obs = await api.sweepObservables(seed.id);
+            const obs = await api.sweepObservables(seed.uuid);
             const firstScalar = obs.find((o) => o.dtype === "scalar");
             if (firstScalar) y = `o:${firstScalar.name}`;
           } catch {

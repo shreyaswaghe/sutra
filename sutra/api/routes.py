@@ -164,37 +164,49 @@ def create_sweep(req: CreateSweepRequest):
     return sweep
 
 
-@router.get("/sweeps/{sweep_id}")
-def get_sweep(sweep_id: int):
-    sweep = _store.get_sweep(sweep_id)
+def _resolve_sweep(sweep_uuid: str):
+    """Look up a sweep by uuid; 404 if missing. Use this everywhere a sweep
+    is named in the URL — UUIDs are the public identifier and integer ids
+    stay behind the SDK / store layer."""
+    sweep = _store.get_sweep_by_uuid(sweep_uuid)
     if sweep is None:
         raise HTTPException(404, "Sweep not found")
     return sweep
 
 
-@router.get("/sweeps/{sweep_id}/runs")
-def list_runs(sweep_id: int):
-    return _store.list_runs(sweep_id)
+def _resolve_run(run_uuid: str):
+    run = _store.get_run_by_uuid(run_uuid)
+    if run is None:
+        raise HTTPException(404, "Run not found")
+    return run
 
 
-@router.get("/sweeps/{sweep_id}/observables")
-def list_observables(sweep_id: int):
-    return _store.list_observables(sweep_id)
+@router.get("/sweeps/{sweep_uuid}")
+def get_sweep(sweep_uuid: str):
+    return _resolve_sweep(sweep_uuid)
 
 
-@router.get("/sweeps/{sweep_id}/summary")
-def sweep_summary(sweep_id: int):
+@router.get("/sweeps/{sweep_uuid}/runs")
+def list_runs(sweep_uuid: str):
+    return _store.list_runs(_resolve_sweep(sweep_uuid).id)
+
+
+@router.get("/sweeps/{sweep_uuid}/observables")
+def list_observables(sweep_uuid: str):
+    return _store.list_observables(_resolve_sweep(sweep_uuid).id)
+
+
+@router.get("/sweeps/{sweep_uuid}/summary")
+def sweep_summary(sweep_uuid: str):
     """Aggregate table: one row per run with parameters + scalar observable values."""
-    return _store.list_scalar_values_for_sweep(sweep_id)
+    return _store.list_scalar_values_for_sweep(_resolve_sweep(sweep_uuid).id)
 
 
-@router.get("/sweeps/{sweep_id}/named-plots")
-def list_named_plots_for_sweep_route(sweep_id: int):
+@router.get("/sweeps/{sweep_uuid}/named-plots")
+def list_named_plots_for_sweep_route(sweep_uuid: str):
     """Named plots whose auto-derived sources include this sweep. Used by
     the sweep page to render backlinks ("plots that use this sweep")."""
-    sweep = _store.get_sweep(sweep_id)
-    if sweep is None:
-        raise HTTPException(404, "Sweep not found")
+    sweep = _resolve_sweep(sweep_uuid)
     out: list[dict] = []
     for plot in _store.list_named_plots(sweep.catalogue_id):
         if sweep.id in _auto_sources_for_plot(plot.catalogue_id,
@@ -203,19 +215,17 @@ def list_named_plots_for_sweep_route(sweep_id: int):
     return out
 
 
-@router.get("/sweeps/{sweep_id}/detail")
-def sweep_detail(sweep_id: int):
+@router.get("/sweeps/{sweep_uuid}/detail")
+def sweep_detail(sweep_uuid: str):
     """One-shot payload for the Sweep Detail page.
 
     Includes sweep metadata, the visible observable list, all runs with
     parameters + scalar values separated, and the studies this sweep belongs to.
     """
-    sweep = _store.get_sweep(sweep_id)
-    if sweep is None:
-        raise HTTPException(404, "Sweep not found")
-    observables = _store.list_observables(sweep_id)
+    sweep = _resolve_sweep(sweep_uuid)
+    observables = _store.list_observables(sweep.id)
     obs_by_id = {o.id: o for o in observables}
-    runs = _store.list_runs(sweep_id)
+    runs = _store.list_runs(sweep.id)
 
     values_by_run: dict[int, dict[str, float]] = {r.id: {} for r in runs}
     for r in runs:
@@ -244,7 +254,7 @@ def sweep_detail(sweep_id: int):
         for r in runs
     ]
 
-    studies_for_sweep = _store.list_studies_for_sweep(sweep_id)
+    studies_for_sweep = _store.list_studies_for_sweep(sweep.id)
 
     return {
         "sweep": sweep,
@@ -261,22 +271,17 @@ def create_run(req: CreateRunRequest):
     return _store.create_run(req.sweep_id, req.parameters, req.tags)
 
 
-@router.get("/runs/{run_id}")
-def get_run(run_id: int):
-    run = _store.get_run(run_id)
-    if run is None:
-        raise HTTPException(404, "Run not found")
-    return run
+@router.get("/runs/{run_uuid}")
+def get_run(run_uuid: str):
+    return _resolve_run(run_uuid)
 
 
-@router.get("/runs/{run_id}/detail")
-def run_detail(run_id: int):
+@router.get("/runs/{run_uuid}/detail")
+def run_detail(run_uuid: str):
     """One-shot payload for the Run Detail page."""
     from ..core.models import ArtifactKind
 
-    run = _store.get_run(run_id)
-    if run is None:
-        raise HTTPException(404, "Run not found")
+    run = _resolve_run(run_uuid)
     sweep = _store.get_sweep(run.sweep_id)
     observables = _store.list_observables(run.sweep_id)
     obs_by_id = {o.id: o for o in observables}
@@ -286,7 +291,7 @@ def run_detail(run_id: int):
     # the data needed for "step through runs" navigation in the breadcrumb.
     sweep_runs = _store.list_runs(run.sweep_id)
     sorted_runs = sorted(sweep_runs, key=lambda r: r.id)
-    run_index = next((i for i, r in enumerate(sorted_runs) if r.id == run_id), -1)
+    run_index = next((i for i, r in enumerate(sorted_runs) if r.id == run.id), -1)
     prev_run = sorted_runs[run_index - 1] if run_index > 0 else None
     next_run = sorted_runs[run_index + 1] if 0 <= run_index < len(sorted_runs) - 1 else None
     nav = {
@@ -298,7 +303,7 @@ def run_detail(run_id: int):
         "total":     len(sorted_runs),
     }
 
-    values = _store.list_values_for_run(run_id)
+    values = _store.list_values_for_run(run.id)
     value_payload = []
     for v in values:
         obs = obs_by_id.get(v.observable_id)
@@ -327,9 +332,9 @@ def run_detail(run_id: int):
             "value_uuid": v.uuid,
         })
 
-    resources = _store.list_resources_for_run(run_id)
-    lineage_up = _store.list_incoming_edges(ArtifactKind.run, run_id)
-    lineage_down = _store.list_outgoing_edges(ArtifactKind.run, run_id)
+    resources = _store.list_resources_for_run(run.id)
+    lineage_up = _store.list_incoming_edges(ArtifactKind.run, run.id)
+    lineage_down = _store.list_outgoing_edges(ArtifactKind.run, run.id)
 
     return {
         "run": run,
@@ -343,38 +348,34 @@ def run_detail(run_id: int):
     }
 
 
-@router.patch("/runs/{run_id}/status")
-def update_run_status(run_id: int, req: UpdateRunStatusRequest):
-    run = _store.get_run(run_id)
-    if run is None:
-        raise HTTPException(404, "Run not found")
+@router.patch("/runs/{run_uuid}/status")
+def update_run_status(run_uuid: str, req: UpdateRunStatusRequest):
+    run = _resolve_run(run_uuid)
     started_at = datetime.now(timezone.utc) if req.status == RunStatus.running else None
     completed_at = (
         datetime.now(timezone.utc)
         if req.status in (RunStatus.completed, RunStatus.failed)
         else None
     )
-    _store.update_run_status(run_id, req.status, started_at, completed_at)
+    _store.update_run_status(run.id, req.status, started_at, completed_at)
     _event_bus.publish(
-        RunEvent(event_type=f"run_{req.status.value}", sweep_id=run.sweep_id, run_id=run_id)
+        RunEvent(event_type=f"run_{req.status.value}", sweep_id=run.sweep_id, run_id=run.id)
     )
     return {"ok": True}
 
 
-@router.post("/runs/{run_id}/values")
-def record_value(run_id: int, req: RecordScalarRequest):
-    run = _store.get_run(run_id)
-    if run is None:
-        raise HTTPException(404, "Run not found")
+@router.post("/runs/{run_uuid}/values")
+def record_value(run_uuid: str, req: RecordScalarRequest):
+    run = _resolve_run(run_uuid)
     obs = _store.get_observable_by_name(run.sweep_id, req.observable_name)
     if obs is None:
         raise HTTPException(404, f"Observable '{req.observable_name}' not declared for this sweep")
-    val = _store.record_value(run_id, obs.id, req.value, None)
+    val = _store.record_value(run.id, obs.id, req.value, None)
     _event_bus.publish(
         RunEvent(
             event_type="value_recorded",
             sweep_id=run.sweep_id,
-            run_id=run_id,
+            run_id=run.id,
             data={"observable": req.observable_name},
         )
     )
@@ -386,8 +387,8 @@ def list_run_values(run_id: int):
     return _store.list_values_for_run(run_id)
 
 
-@router.get("/runs/{run_id}/arrays/{observable_name:path}")
-def get_run_array(run_id: int, observable_name: str):
+@router.get("/runs/{run_uuid}/arrays/{observable_name:path}")
+def get_run_array(run_uuid: str, observable_name: str):
     """Fetch an array-typed observable's data as JSON for inline rendering.
 
     Returns {dtype, shape, data} where data is a nested list. The catalogue
@@ -396,15 +397,12 @@ def get_run_array(run_id: int, observable_name: str):
     """
     if _array_store is None:
         raise HTTPException(500, "ArrayStore not bound")
-    run = _store.get_run(run_id)
-    if run is None:
-        raise HTTPException(404, "Run not found")
+    run = _resolve_run(run_uuid)
     obs = _store.get_observable_by_name(run.sweep_id, observable_name)
     if obs is None:
         raise HTTPException(404, f"Observable {observable_name!r} not declared on this sweep")
-    # Find the value row that points at the HDF5 dataset.
     array_key = None
-    for v in _store.list_values_for_run(run_id):
+    for v in _store.list_values_for_run(run.id):
         if v.observable_id == obs.id and v.array_key:
             array_key = v.array_key
             break
@@ -419,15 +417,15 @@ def get_run_array(run_id: int, observable_name: str):
     }
 
 
-@router.get("/runs/{run_id}/resources")
-def list_run_resources(run_id: int):
-    return _store.list_resources_for_run(run_id)
+@router.get("/runs/{run_uuid}/resources")
+def list_run_resources(run_uuid: str):
+    return _store.list_resources_for_run(_resolve_run(run_uuid).id)
 
 
-@router.get("/runs/{run_id}/visuals")
-def list_run_visuals(run_id: int):
+@router.get("/runs/{run_uuid}/visuals")
+def list_run_visuals(run_uuid: str):
     """Return structured data for all image/video observables on this run."""
-    pairs = _store.list_visual_values_for_run(run_id)
+    pairs = _store.list_visual_values_for_run(_resolve_run(run_uuid).id)
     result = []
     for val, obs in pairs:
         res = _store.get_resource(val.resource_id) if val.resource_id else None
@@ -441,8 +439,8 @@ def list_run_visuals(run_id: int):
     return result
 
 
-@router.get("/sweeps/{sweep_id}/arrays/{observable_name:path}")
-def list_sweep_arrays(sweep_id: int, observable_name: str):
+@router.get("/sweeps/{sweep_uuid}/arrays/{observable_name:path}")
+def list_sweep_arrays(sweep_uuid: str, observable_name: str):
     """Return every run's array data for one array_1d / array_2d observable.
 
     Used by the sweep page's array-overlay plot. Reads all arrays in one
@@ -455,10 +453,11 @@ def list_sweep_arrays(sweep_id: int, observable_name: str):
     """
     if _array_store is None:
         raise HTTPException(500, "ArrayStore not bound")
-    obs = _store.get_observable_by_name(sweep_id, observable_name)
+    sweep = _resolve_sweep(sweep_uuid)
+    obs = _store.get_observable_by_name(sweep.id, observable_name)
     if obs is None:
         raise HTTPException(404, f"Observable {observable_name!r} not on this sweep")
-    runs = _store.list_runs(sweep_id)
+    runs = _store.list_runs(sweep.id)
     # Collect (run, array_key) for every run that recorded this observable.
     keys: list[str] = []
     pairs: list[tuple] = []  # (run, key)
@@ -490,16 +489,17 @@ def list_sweep_arrays(sweep_id: int, observable_name: str):
     }
 
 
-@router.get("/sweeps/{sweep_id}/visuals/{observable_name:path}")
-def list_sweep_visuals(sweep_id: int, observable_name: str):
+@router.get("/sweeps/{sweep_uuid}/visuals/{observable_name:path}")
+def list_sweep_visuals(sweep_uuid: str, observable_name: str):
     """Return per-run visual data for one observable across an entire sweep.
 
     For dtype=image_set, each cell carries the ordered list of frames
     (index, resource_id, label) so the comparison grid can render a synced
     scrubber across cells.
     """
-    pairs = _store.list_visual_values_for_sweep(sweep_id, observable_name)
-    obs_row = _store.get_observable_by_name(sweep_id, observable_name)
+    sweep = _resolve_sweep(sweep_uuid)
+    pairs = _store.list_visual_values_for_sweep(sweep.id, observable_name)
+    obs_row = _store.get_observable_by_name(sweep.id, observable_name)
     dtype = obs_row.dtype.value if obs_row and hasattr(obs_row.dtype, "value") else "image"
     is_set = dtype == "image_set"
     result = []
@@ -527,17 +527,18 @@ def list_sweep_visuals(sweep_id: int, observable_name: str):
 
 # ── Resources ─────────────────────────────────────────────────────────────
 
-@router.post("/runs/{run_id}/resources")
+@router.post("/runs/{run_uuid}/resources")
 async def attach_resource(
-    run_id: int,
+    run_uuid: str,
     file: UploadFile = File(...),
     name: str = Query(default=""),
     resource_type: str = Query(default="custom"),
 ):
+    run = _resolve_run(run_uuid)
     data = await file.read()
     file_hash, rel_path, file_size = _resource_store.store_bytes(data)
     return _store.create_resource(
-        run_id=run_id,
+        run_id=run.id,
         name=name or file.filename or "resource",
         resource_type=resource_type,
         file_hash=file_hash,

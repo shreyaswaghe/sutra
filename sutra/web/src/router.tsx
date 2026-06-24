@@ -32,13 +32,13 @@ const homeRoute = createRoute({
 
 const sweepDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/sweeps/$sweepId",
+  path: "/sweeps/$sweepUuid",
   component: SweepDetailPage,
 });
 
 const runDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/runs/$runId",
+  path: "/runs/$runUuid",
   component: RunDetailPage,
 });
 

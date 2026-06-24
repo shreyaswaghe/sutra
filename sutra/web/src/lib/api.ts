@@ -363,25 +363,29 @@ export const api = {
 
   sweeps:    () =>
     jsonFetch<Sweep[]>("/api/catalogues/1/sweeps"),   // current catalogue (only one per server)
-  sweep:     (id: number) => jsonFetch<Sweep>(`/api/sweeps/${id}`),
-  sweepRuns: (id: number) => jsonFetch<Run[]>(`/api/sweeps/${id}/runs`),
-  sweepObservables: (id: number) => jsonFetch<Observable[]>(`/api/sweeps/${id}/observables`),
-  sweepDetail: (id: number) => jsonFetch<SweepDetail>(`/api/sweeps/${id}/detail`),
-  sweepVisuals: (id: number, observableName: string) =>
+  sweep:     (uuid: string) => jsonFetch<Sweep>(`/api/sweeps/${uuid}`),
+  sweepRuns: (uuid: string) => jsonFetch<Run[]>(`/api/sweeps/${uuid}/runs`),
+  sweepObservables: (uuid: string) =>
+    jsonFetch<Observable[]>(`/api/sweeps/${uuid}/observables`),
+  sweepDetail: (uuid: string) =>
+    jsonFetch<SweepDetail>(`/api/sweeps/${uuid}/detail`),
+  sweepVisuals: (uuid: string, observableName: string) =>
     jsonFetch<VisualCell[]>(
-      `/api/sweeps/${id}/visuals/${encodeURIComponent(observableName)}`,
+      `/api/sweeps/${uuid}/visuals/${encodeURIComponent(observableName)}`,
     ),
-  runArray: (runId: number, observableName: string) =>
+  runArray: (uuid: string, observableName: string) =>
     jsonFetch<ArrayPayload>(
-      `/api/runs/${runId}/arrays/${encodeURIComponent(observableName)}`,
+      `/api/runs/${uuid}/arrays/${encodeURIComponent(observableName)}`,
     ),
-  sweepArrays: (sweepId: number, observableName: string) =>
+  sweepArrays: (uuid: string, observableName: string) =>
     jsonFetch<SweepArrayBatch>(
-      `/api/sweeps/${sweepId}/arrays/${encodeURIComponent(observableName)}`,
+      `/api/sweeps/${uuid}/arrays/${encodeURIComponent(observableName)}`,
     ),
+  sweepNamedPlots: (uuid: string) =>
+    jsonFetch<NamedPlot[]>(`/api/sweeps/${uuid}/named-plots`),
 
-  run:       (id: number) => jsonFetch<Run>(`/api/runs/${id}`),
-  runDetail: (id: number) => jsonFetch<RunDetail>(`/api/runs/${id}/detail`),
+  run:       (uuid: string) => jsonFetch<Run>(`/api/runs/${uuid}`),
+  runDetail: (uuid: string) => jsonFetch<RunDetail>(`/api/runs/${uuid}/detail`),
 
   studies:   () => jsonFetch<Study[]>("/api/studies"),
   study:     (uuid: string) => jsonFetch<StudyDetail>(`/api/studies/${uuid}`),
@@ -405,8 +409,6 @@ export const api = {
     ),
 
   namedPlots: () => jsonFetch<NamedPlot[]>("/api/named-plots"),
-  sweepNamedPlots: (sweepId: number) =>
-    jsonFetch<NamedPlot[]>(`/api/sweeps/${sweepId}/named-plots`),
   namedPlot:  (uuid: string) => jsonFetch<NamedPlotDetail>(`/api/named-plots/${uuid}`),
   createNamedPlot: (body: { name: string; config: Record<string, unknown>; sweep_id?: number | null }) =>
     jsonFetch<NamedPlot>("/api/named-plots", { method: "POST", body: JSON.stringify(body) }),

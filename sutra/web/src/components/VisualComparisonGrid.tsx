@@ -10,10 +10,10 @@ import { cn } from "@/lib/utils";
  * image_set observables a single slider scrubs every cell in lockstep.
  */
 export function VisualComparisonGrid({
-  sweepId,
+  sweepUuid,
   observables,
 }: {
-  sweepId: number;
+  sweepUuid: string;
   observables: Observable[];
 }) {
   const visualObs = useMemo(
@@ -59,19 +59,19 @@ export function VisualComparisonGrid({
           ))}
         </select>
       </div>
-      <GridBody sweepId={sweepId} observable={selectedObs} />
+      <GridBody sweepUuid={sweepUuid} observable={selectedObs} />
     </section>
   );
 }
 
 function GridBody({
-  sweepId,
+  sweepUuid,
   observable,
 }: {
-  sweepId: number;
+  sweepUuid: string;
   observable: Observable;
 }) {
-  const { data, isLoading, error } = useSweepVisuals(sweepId, observable.name);
+  const { data, isLoading, error } = useSweepVisuals(sweepUuid, observable.name);
 
   if (isLoading) {
     return (
@@ -647,8 +647,8 @@ function Lightbox({
               .join(" · ")}
           </span>
           <Link
-            to="/runs/$runId"
-            params={{ runId: String(cell.run_id) }}
+            to="/runs/$runUuid"
+            params={{ runUuid: cell.run_uuid }}
             className="mono text-[10.5px] uppercase tracking-wider text-ink-fade hover:text-accent transition-colors"
           >
             open run ↗

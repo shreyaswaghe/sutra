@@ -20,9 +20,8 @@ import { fmtNumber } from "@/lib/notation";
 import { useDblCopy } from "@/lib/useDblCopy";
 
 export function SweepDetailPage() {
-  const { sweepId } = useParams({ from: "/sweeps/$sweepId" });
-  const id = Number(sweepId);
-  const { data, isLoading, error } = useSweepDetail(id);
+  const { sweepUuid } = useParams({ from: "/sweeps/$sweepUuid" });
+  const { data, isLoading, error } = useSweepDetail(sweepUuid);
 
   if (isLoading) {
     return <div className="eyebrow text-ink-fade py-12">loading sweep…</div>;
@@ -30,7 +29,7 @@ export function SweepDetailPage() {
   if (error || !data) {
     return (
       <div className="border border-rule p-6 mono text-sm">
-        Could not load sweep {sweepId}.
+        Could not load sweep {sweepUuid}.
         {error instanceof Error && (
           <div className="mt-2 text-ink-fade">{error.message}</div>
         )}
@@ -77,11 +76,11 @@ export function SweepDetailPage() {
             </div>
           }
         >
-          <ArrayOverlayPlot sweepId={sweep.id} observables={observables} />
+          <ArrayOverlayPlot sweepUuid={sweep.uuid} observables={observables} />
         </Suspense>
       )}
-      <VisualComparisonGrid sweepId={sweep.id} observables={observables} />
-      <SweepBacklinks sweepId={sweep.id} />
+      <VisualComparisonGrid sweepUuid={sweep.uuid} observables={observables} />
+      <SweepBacklinks sweepUuid={sweep.uuid} />
     </div>
   );
 }
@@ -555,9 +554,9 @@ function RunsTable({
                 const target = e.target as HTMLElement;
                 if (target.closest("a, button")) return;
                 if (e.metaKey || e.ctrlKey) {
-                  window.open(`/runs/${r.id}`, "_blank");
+                  window.open(`/runs/${r.uuid}`, "_blank");
                 } else {
-                  navigate({ to: "/runs/$runId", params: { runId: String(r.id) } });
+                  navigate({ to: "/runs/$runUuid", params: { runUuid: r.uuid } });
                 }
               };
               return (
@@ -579,8 +578,8 @@ function RunsTable({
                   </td>
                   <td className="pl-3 pr-6 py-1.5">
                     <Link
-                      to="/runs/$runId"
-                      params={{ runId: String(r.id) }}
+                      to="/runs/$runUuid"
+                      params={{ runUuid: r.uuid }}
                       className="text-ink hover:text-accent transition-colors"
                       title={r.uuid}
                     >
