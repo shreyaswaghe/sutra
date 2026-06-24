@@ -100,6 +100,50 @@ def list_sweeps(catalogue_id: int):
     return _store.list_sweeps(catalogue_id)
 
 
+@router.get("/catalogues/{catalogue_id}/observable-coverage")
+def observable_coverage(catalogue_id: int):
+    """Rank scalar observables by how many sweeps in the catalogue record them.
+
+    Powers the "+ new plot" smart-default flow — the topmost scalar (and a
+    parameter shared by the sweeps recording it) seeds a plot whose
+    auto-derived source set spans the most sweeps possible, instead of the
+    one-sweep grid the naive first-observable default tends to produce.
+    """
+    sweeps = _store.list_sweeps(catalogue_id)
+    by_name: dict[str, dict] = {}
+    for sw in sweeps:
+        sw_params = set((sw.parameter_schema or {}).keys())
+        for obs in _store.list_observables(sw.id):
+            if (obs.dtype.value if hasattr(obs.dtype, "value") else obs.dtype) != "scalar":
+                continue
+            entry = by_name.setdefault(obs.name, {
+                "name": obs.name,
+                "unit": obs.unit,
+                "n_sweeps": 0,
+                "sweep_ids": [],
+                # Per-param count: how many of this obs's recording sweeps
+                # also have each parameter. `top_param` will be argmax.
+                "_param_counts": {},
+            })
+            entry["n_sweeps"] += 1
+            entry["sweep_ids"].append(sw.id)
+            for p in sw_params:
+                entry["_param_counts"][p] = entry["_param_counts"].get(p, 0) + 1
+    out = []
+    for entry in by_name.values():
+        counts = entry.pop("_param_counts")
+        # Pair x = the parameter shared by the most of this obs's recording
+        # sweeps; alphabetical tie-break. None if no sweep recording this obs
+        # has any parameter at all.
+        top = max(counts.items(), key=lambda kv: (kv[1], -ord(kv[0][0])), default=None)
+        entry["top_param"] = (
+            {"name": top[0], "n_sweeps": top[1]} if top else None
+        )
+        out.append(entry)
+    out.sort(key=lambda e: (-e["n_sweeps"], e["name"]))
+    return out
+
+
 # ── Sweeps ────────────────────────────────────────────────────────────────
 
 @router.post("/sweeps")
@@ -153,17 +197,8 @@ def list_named_plots_for_sweep_route(sweep_id: int):
         raise HTTPException(404, "Sweep not found")
     out: list[dict] = []
     for plot in _store.list_named_plots(sweep.catalogue_id):
-        config = json.loads(plot.config_json) if plot.config_json else {}
-        excluded = set(config.get("excluded_sweep_uuids") or [])
-        if sweep.uuid in excluded:
-            continue
-        cols = [
-            c for c in [
-                config.get("x"), config.get("y"), config.get("color"),
-                *(config.get("extraYs") or []),
-            ] if c
-        ]
-        if all(_column_visible_to_sweep(c, sweep) for c in cols):
+        if sweep.id in _auto_sources_for_plot(plot.catalogue_id,
+                                              json.loads(plot.config_json) if plot.config_json else {}):
             out.append(_serialize_named_plot(plot))
     return out
 
@@ -778,24 +813,46 @@ def _column_visible_to_sweep(col_key: str, sweep) -> bool:
     return False
 
 
-def _auto_sources_for_plot(catalogue_id: int, config: dict) -> list[int]:
-    """All sweeps in the catalogue that have the plot's x, y, and (if set)
-    color columns visible. Excluded sweep uuids in the config are filtered out."""
-    excluded = set(config.get("excluded_sweep_uuids") or [])
-    cols = [config.get("x"), config.get("y")]
-    if config.get("color"):
-        cols.append(config["color"])
-    for extra in config.get("extraYs") or []:
-        cols.append(extra)
-    cols = [c for c in cols if c]
+def _plot_columns(config: dict) -> list[str]:
+    """The full set of column keys the plot config currently references."""
+    raw = [
+        config.get("x"),
+        config.get("y"),
+        config.get("color"),
+        *(config.get("extraYs") or []),
+    ]
+    return [c for c in raw if c]
 
-    out: list[int] = []
-    for sw in _store.list_sweeps(catalogue_id):
-        if sw.uuid in excluded:
-            continue
-        if all(_column_visible_to_sweep(c, sw) for c in cols):
-            out.append(sw.id)
-    return out
+
+def _candidate_sweep_pool(catalogue_id: int, config: dict):
+    """Resolve which sweeps are eligible to source the plot.
+
+    The plot's config has a `sweep_uuids` field that toggles between two modes:
+      - None / missing  →  *auto* mode: every sweep in the catalogue is a
+                            candidate. New plots default to this.
+      - list[str]       →  *curated* mode: only the listed sweeps are
+                            candidates. Users opt into curation by interacting
+                            with the Sources checkboxes on the detail page.
+
+    Returns sweeps in catalogue order; the caller still filters by column
+    visibility before counting them as active sources.
+    """
+    explicit = config.get("sweep_uuids")
+    all_sweeps = _store.list_sweeps(catalogue_id)
+    if explicit is None:
+        return all_sweeps
+    wanted = set(explicit)
+    return [sw for sw in all_sweeps if sw.uuid in wanted]
+
+
+def _auto_sources_for_plot(catalogue_id: int, config: dict) -> list[int]:
+    """Active source sweep ids = pool ∩ column-visibility filter."""
+    cols = _plot_columns(config)
+    return [
+        sw.id
+        for sw in _candidate_sweep_pool(catalogue_id, config)
+        if all(_column_visible_to_sweep(c, sw) for c in cols)
+    ]
 
 
 def _serialize_named_plot(p) -> dict:
@@ -812,7 +869,7 @@ def _serialize_named_plot(p) -> dict:
         "created_at": p.created_at.isoformat() if p.created_at else None,
         "updated_at": p.updated_at.isoformat() if p.updated_at else None,
         "sources": [{"sweep_id": sid, "label": None} for sid in auto_ids],
-        "excluded_sweep_uuids": list(config.get("excluded_sweep_uuids") or []),
+        "sweep_uuids": config.get("sweep_uuids"),
     }
 
 
@@ -837,35 +894,48 @@ def create_named_plot_route(req: CreateNamedPlotRequest):
 
 @router.get("/named-plots/{uuid}")
 def get_named_plot_route(uuid: str):
-    """Auto-derive sources from column visibility; bundle runs + observables."""
+    """Build the Plot Detail payload.
+
+    Reports the full catalogue's sweeps as `candidate_sweeps` so the UI can
+    render a checkbox list that drives `config.sweep_uuids` either direction.
+    `sources_detail` is the subset of candidates that are both selected
+    (by the curation pool) AND have every configured column visible — those
+    contribute the actual runs in the payload.
+    """
     plot = _store.get_named_plot(uuid)
     if plot is None:
         raise HTTPException(404, "Named plot not found")
     config = json.loads(plot.config_json) if plot.config_json else {}
-    excluded_uuids: set[str] = set(config.get("excluded_sweep_uuids") or [])
+    cols = _plot_columns(config)
+    pool = _candidate_sweep_pool(plot.catalogue_id, config)
+    pool_ids = {sw.id for sw in pool}
 
     sources: list[dict] = []
-    excluded: list[dict] = []
     runs_payload: list[dict] = []
     observables: dict[int, object] = {}
+    candidate_payload: list[dict] = []
 
+    # Build the candidate list (every catalogue sweep) so the UI knows the
+    # full universe, plus per-sweep status: in-pool, columns-match, etc.
     for sweep in _store.list_sweeps(plot.catalogue_id):
-        cols = [
-            c for c in [
-                config.get("x"), config.get("y"), config.get("color"),
-                *(config.get("extraYs") or []),
-            ] if c
-        ]
-        if not all(_column_visible_to_sweep(c, sweep) for c in cols):
+        sweep_obs = _store.list_observables(sweep.id)
+        in_pool = sweep.id in pool_ids
+        columns_match = all(_column_visible_to_sweep(c, sweep) for c in cols)
+        candidate_payload.append({
+            "sweep": sweep,
+            "parameter_schema": sweep.parameter_schema,
+            "observable_names": [o.name for o in sweep_obs],
+            "in_pool": in_pool,
+            "columns_match": columns_match,
+        })
+
+        if not (in_pool and columns_match):
             continue
-        if sweep.uuid in excluded_uuids:
-            excluded.append({"sweep": sweep})
-            continue
+
         sources.append({
             "sweep": sweep,
             "parameter_schema": sweep.parameter_schema,
         })
-        sweep_obs = _store.list_observables(sweep.id)
         obs_by_id = {o.id: o for o in sweep_obs}
         for o in sweep_obs:
             observables[o.id] = o
@@ -896,7 +966,7 @@ def get_named_plot_route(uuid: str):
     return {
         **_serialize_named_plot(plot),
         "sources_detail": sources,
-        "excluded_detail": excluded,
+        "candidate_sweeps": candidate_payload,
         "runs": runs_payload,
         "observables": list(observables.values()),
     }
@@ -916,8 +986,8 @@ def update_named_plot_route(uuid: str, req: UpdateNamedPlotRequest):
             bookmarked=plot.bookmarked,
             db_id=plot.uuid,
         )
-    # req.sweep_ids is legacy — auto-derivation handles sources via the config
-    # field excluded_sweep_uuids.
+    # req.sweep_ids is legacy — sources are driven by config.sweep_uuids
+    # (null = auto across all catalogue sweeps, list = curated picks).
     return _serialize_named_plot(_store.get_named_plot(uuid))
 
 

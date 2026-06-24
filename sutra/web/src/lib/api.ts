@@ -181,19 +181,40 @@ export interface NamedPlot {
   created_at: string | null;
   updated_at: string | null;
   sources: NamedPlotSource[];
-  excluded_sweep_uuids: string[];
+  /** null = auto mode (all catalogue sweeps in the pool); list = curated. */
+  sweep_uuids: string[] | null;
 }
 
 export interface NamedPlotDetail extends NamedPlot {
+  /** Active sources — sweeps that are both in the pool AND have every
+   *  configured column visible. These contribute runs to the plot. */
   sources_detail: Array<{
     sweep: Sweep;
     parameter_schema: Record<string, unknown[]>;
   }>;
-  /** Candidate sweeps that match the plot's columns but were explicitly
-   *  muted via config.excluded_sweep_uuids. Click-to-unmute on the detail page. */
-  excluded_detail: Array<{ sweep: Sweep }>;
+  /** Every sweep in the catalogue, with per-sweep status (in_pool means
+   *  it's part of config.sweep_uuids — or auto-included when sweep_uuids
+   *  is null; columns_match means the configured x/y/c live in its schema).
+   *  Used by the Sources section to render checkbox toggles. */
+  candidate_sweeps: Array<{
+    sweep: Sweep;
+    parameter_schema: Record<string, unknown[]>;
+    observable_names: string[];
+    in_pool: boolean;
+    columns_match: boolean;
+  }>;
   runs: Array<RunRow & { sweep_uuid: string }>;
   observables: Observable[];
+}
+
+export interface ObservableCoverage {
+  name: string;
+  unit: string | null;
+  n_sweeps: number;
+  sweep_ids: number[];
+  /** Parameter that's recorded by the most of this observable's sweeps,
+   *  plus that count. Drives the "+ new plot" smart-default seed. */
+  top_param: { name: string; n_sweeps: number } | null;
 }
 
 export interface ArrayPayload {
@@ -376,6 +397,11 @@ export const api = {
     jsonFetch<LineageWalk>(
       `/api/lineage?uuid=${encodeURIComponent(uuid)}` +
       `&direction=${direction}&max_depth=${maxDepth}`,
+    ),
+
+  observableCoverage: (catalogueId: number) =>
+    jsonFetch<ObservableCoverage[]>(
+      `/api/catalogues/${catalogueId}/observable-coverage`,
     ),
 
   namedPlots: () => jsonFetch<NamedPlot[]>("/api/named-plots"),

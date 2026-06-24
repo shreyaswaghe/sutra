@@ -30,24 +30,42 @@ export function PlotsIndexPage() {
   async function onCreate() {
     if (creating) return;
     const sweeps = summary.data?.sweeps ?? [];
-    if (sweeps.length === 0) {
+    const catalogueId = summary.data?.catalogue.id;
+    if (sweeps.length === 0 || !catalogueId) {
       window.alert("Add a sweep to the catalogue before creating a plot.");
       return;
     }
     setCreating(true);
     try {
-      // Seed sensible defaults — pick the first sweep with any parameter,
-      // and its first scalar observable for y. Auto-source derivation will
-      // then immediately include every sweep that shares those columns.
-      const seed = sweeps.find((s) => s.parameter_keys.length > 0) ?? sweeps[0];
-      const x = seed.parameter_keys[0] ? `p:${seed.parameter_keys[0]}` : "";
+      // Seed defaults from the observable-coverage ranking so the new plot's
+      // auto-derived source set spans as many sweeps as the catalogue allows.
+      // Top scalar observable + the parameter recorded by the most of that
+      // observable's sweeps. Falls back to the first sweep's first param/scalar
+      // when coverage is unavailable (empty catalogue, network blip).
+      let x = "";
       let y = "";
       try {
-        const obs = await api.sweepObservables(seed.id);
-        const firstScalar = obs.find((o) => o.dtype === "scalar");
-        if (firstScalar) y = `o:${firstScalar.name}`;
+        const coverage = await api.observableCoverage(catalogueId);
+        const top = coverage[0];
+        if (top) {
+          y = `o:${top.name}`;
+          if (top.top_param) x = `p:${top.top_param.name}`;
+        }
       } catch {
-        // best-effort — leave y blank
+        // best-effort — fall through to the simpler seed
+      }
+      if (!x || !y) {
+        const seed = sweeps.find((s) => s.parameter_keys.length > 0) ?? sweeps[0];
+        if (!x && seed.parameter_keys[0]) x = `p:${seed.parameter_keys[0]}`;
+        if (!y) {
+          try {
+            const obs = await api.sweepObservables(seed.id);
+            const firstScalar = obs.find((o) => o.dtype === "scalar");
+            if (firstScalar) y = `o:${firstScalar.name}`;
+          } catch {
+            // best-effort — leave y blank
+          }
+        }
       }
       const config: Partial<PlotConfig> = { x, y, kind: "auto", height: "M" };
       const created = await api.createNamedPlot({
