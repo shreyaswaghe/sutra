@@ -59,6 +59,12 @@ const HOME_VIEWS: HomeView[] = ["flat", "grouped"];
 const HOME_SORT_COLS: HomeSortCol[] = ["name", "params", "runs", "stale"];
 
 export interface SweepSearch {
+  /** Names of array_1d observables to hide in the array overlay grid. */
+  arrHide?: string[];
+  /** Per-observable color-by override, keyed by observable name. */
+  arrColor?: Record<string, string>;
+  /** Per-observable explicit log-y override (else heuristic decides). */
+  arrLog?: Record<string, boolean>;
   /** Visual-comparison observable. */
   vizObs?: string;
   /** Row axis parameter for the visual-comparison grid. */
@@ -125,6 +131,20 @@ const sweepDetailRoute = createRoute({
   component: SweepDetailPage,
   validateSearch: (raw: Record<string, unknown>): SweepSearch => {
     const out: SweepSearch = {};
+    if (Array.isArray(raw.arrHide)) {
+      const list = (raw.arrHide as unknown[]).filter((v): v is string => typeof v === "string");
+      if (list.length) out.arrHide = list;
+    }
+    if (raw.arrColor && typeof raw.arrColor === "object") {
+      const m: Record<string, string> = {};
+      for (const [k, v] of Object.entries(raw.arrColor)) if (typeof v === "string") m[k] = v;
+      if (Object.keys(m).length) out.arrColor = m;
+    }
+    if (raw.arrLog && typeof raw.arrLog === "object") {
+      const m: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(raw.arrLog)) if (typeof v === "boolean") m[k] = v;
+      if (Object.keys(m).length) out.arrLog = m;
+    }
     if (typeof raw.vizObs === "string" && raw.vizObs) out.vizObs = raw.vizObs;
     if (typeof raw.vizRow === "string" && raw.vizRow) out.vizRow = raw.vizRow;
     if (typeof raw.vizCol === "string" && raw.vizCol) out.vizCol = raw.vizCol;

@@ -1,5 +1,25 @@
-import { Link, useNavigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useMemo } from "react";
+
+/** Shared hook: read+write the array-overlay slice of the sweep URL.
+ *  Per-obs color and log are keyed by observable name. */
+function useArrayUrl() {
+  const search = useSearch({ from: "/sweeps/$sweepUuid" });
+  const navigate = useNavigate({ from: "/sweeps/$sweepUuid" });
+  const set = (
+    patch: Partial<{
+      arrHide: string[] | undefined;
+      arrColor: Record<string, string> | undefined;
+      arrLog: Record<string, boolean> | undefined;
+    }>,
+  ) =>
+    navigate({
+      search: (prev) => ({ ...prev, ...patch }),
+      replace: true,
+      resetScroll: false,
+    });
+  return { search, set };
+}
 import Plotly from "plotly.js-cartesian-dist-min";
 import createPlotComponent from "react-plotly.js/factory";
 import { useTheme } from "@/lib/theme";
@@ -39,7 +59,16 @@ export function ArrayOverlayPlot({
     () => observables.filter((o) => o.dtype === "array_1d"),
     [observables],
   );
+  const { search, set } = useArrayUrl();
+  const hidden = useMemo(() => new Set(search.arrHide ?? []), [search.arrHide]);
   if (arrayObs.length === 0) return null;
+  const visible = arrayObs.filter((o) => !hidden.has(o.name));
+  const toggle = (name: string) => {
+    const next = new Set(hidden);
+    if (next.has(name)) next.delete(name);
+    else next.add(name);
+    set({ arrHide: next.size > 0 ? Array.from(next) : undefined });
+  };
 
   return (
     <section>
@@ -48,14 +77,34 @@ export function ArrayOverlayPlot({
           Array overlay
         </h2>
         <span className="mono text-[10.5px] text-ink-fade tabular">
-          [{arrayObs.length}]
+          [{visible.length}/{arrayObs.length}]
         </span>
         <span className="ml-auto text-[11.5px] text-ink-fade italic">
-          One trace per run. Color by a parameter to read patterns.
+          Click a chip to hide. One trace per run; color by a parameter.
         </span>
       </header>
+      <div className="mb-3 flex items-center flex-wrap gap-1.5">
+        {arrayObs.map((o) => {
+          const on = !hidden.has(o.name);
+          return (
+            <button
+              key={o.name}
+              onClick={() => toggle(o.name)}
+              className={cn(
+                "mono text-[10.5px] tabular px-1.5 py-0.5 border leading-none transition-colors",
+                on
+                  ? "bg-paper-2 text-ink border-ink-soft"
+                  : "border-rule text-ink-fade hover:text-ink hover:border-ink-soft line-through",
+              )}
+              title={on ? "Hide this observable" : "Show this observable"}
+            >
+              {o.name}
+            </button>
+          );
+        })}
+      </div>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        {arrayObs.map((obs) => (
+        {visible.map((obs) => (
           <Body key={obs.name} sweepUuid={sweepUuid} observable={obs} />
         ))}
       </div>
@@ -96,6 +145,8 @@ function Body({
 function OverlayChart({ batch }: { batch: SweepArrayBatch }) {
   const colors = useThemeColors();
   const navigate = useNavigate();
+  const { search, set } = useArrayUrl();
+  const obsName = batch.observable.name;
   const paramKeys = useMemo(
     () => Object.keys(batch.runs[0]?.parameters ?? {}),
     [batch.runs],
@@ -113,9 +164,13 @@ function OverlayChart({ batch }: { batch: SweepArrayBatch }) {
     );
     return ranked.find((k) => distinct[k].size > 1) ?? null;
   }, [paramKeys, batch.runs]);
-  const [colorOverride, setColorOverride] = useState<string | null | undefined>(undefined);
-  const colorBy = colorOverride === undefined ? inferredColorBy : colorOverride;
-  const setColorBy = (next: string | null) => setColorOverride(next);
+  const colorBy = search.arrColor?.[obsName] ?? inferredColorBy;
+  const setColorBy = (next: string | null) => {
+    const map = { ...(search.arrColor ?? {}) };
+    if (next && next !== inferredColorBy) map[obsName] = next;
+    else delete map[obsName];
+    set({ arrColor: Object.keys(map).length ? map : undefined });
+  };
 
   // Bucket runs by color-by value so each bucket maps to one palette slot.
   // The same value across multiple runs shares a color & a legend entry.
@@ -181,10 +236,13 @@ function OverlayChart({ batch }: { batch: SweepArrayBatch }) {
   }, [batch.runs, colorBy]);
 
   // undefined = use the heuristic so auto-log keeps working when data shifts.
-  const [logOverride, setLogOverride] = useState<boolean | undefined>(undefined);
-  const yLog = logOverride ?? autoLog;
-  const setYLog = (next: boolean) =>
-    setLogOverride(next === autoLog ? undefined : next);
+  const yLog = search.arrLog?.[obsName] ?? autoLog;
+  const setYLog = (next: boolean) => {
+    const map = { ...(search.arrLog ?? {}) };
+    if (next === autoLog) delete map[obsName];
+    else map[obsName] = next;
+    set({ arrLog: Object.keys(map).length ? map : undefined });
+  };
 
   return (
     <div className="border border-rule bg-paper">
