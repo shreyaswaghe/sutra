@@ -7,6 +7,7 @@ import type { ArtifactEdgeRow, ArtifactKind, LineageEdge, Resource, Run, RunNav,
 import { fmtNumber } from "@/lib/notation";
 import { cn } from "@/lib/utils";
 import { PlotLink, ResourceLink, RunLink, SweepLink } from "@/components/ArtifactLink";
+import { ImageLightbox, type LightboxFrame } from "@/components/ImageLightbox";
 
 // Lazy — Plotly is heavy and only matters when the run actually has arrays.
 const ArrayCard = lazy(() =>
@@ -460,6 +461,33 @@ function StageGroup({
 // ─── Visuals ─────────────────────────────────────────────────────────────────
 
 function VisualsList({ visuals }: { visuals: RunValue[] }) {
+  // Lightbox owns its open frame across all visuals (one lightbox at a time).
+  const [open, setOpen] = useState<{
+    frames: LightboxFrame[];
+    idx: number;
+    title: string;
+  } | null>(null);
+
+  const openSingle = (v: RunValue) => {
+    if (!v.resource_uuid) return;
+    setOpen({
+      frames: [{ resource_uuid: v.resource_uuid, label: null }],
+      idx: 0,
+      title: v.observable_name,
+    });
+  };
+  const openSet = (v: RunValue, startIdx: number) => {
+    if (!v.image_set_members) return;
+    setOpen({
+      frames: v.image_set_members.map((m) => ({
+        resource_uuid: m.resource_uuid,
+        label: m.label,
+      })),
+      idx: startIdx,
+      title: v.observable_name,
+    });
+  };
+
   return (
     <div className="space-y-3">
       {visuals.map((v) => (
@@ -474,11 +502,18 @@ function VisualsList({ visuals }: { visuals: RunValue[] }) {
             )}
           </div>
           {v.dtype === "image" && v.resource_uuid && (
-            <img
-              src={`/api/resources/${v.resource_uuid}/download`}
-              alt={v.observable_name}
-              className="max-w-md border border-rule"
-            />
+            <button
+              type="button"
+              onClick={() => openSingle(v)}
+              className="block bg-transparent border-0 p-0 cursor-zoom-in"
+              title="Click to enlarge"
+            >
+              <img
+                src={`/api/resources/${v.resource_uuid}/download`}
+                alt={v.observable_name}
+                className="max-w-md border border-rule"
+              />
+            </button>
           )}
           {v.dtype === "video" && v.resource_uuid && (
             <video
@@ -488,16 +523,28 @@ function VisualsList({ visuals }: { visuals: RunValue[] }) {
             />
           )}
           {v.dtype === "image_set" && v.image_set_members && (
-            <ImageSetStrip members={v.image_set_members} />
+            <ImageSetStrip
+              members={v.image_set_members}
+              onOpen={(i) => openSet(v, i)}
+            />
           )}
         </div>
       ))}
+      <ImageLightbox
+        open={open !== null}
+        frames={open?.frames ?? []}
+        frameIdx={open?.idx ?? 0}
+        onChangeFrame={(i) => setOpen((p) => (p ? { ...p, idx: i } : p))}
+        onClose={() => setOpen(null)}
+        title={open?.title}
+      />
     </div>
   );
 }
 
 function ImageSetStrip({
   members,
+  onOpen,
 }: {
   members: {
     index: number;
@@ -505,18 +552,26 @@ function ImageSetStrip({
     resource_uuid: string | null;
     label: string | null;
   }[];
+  onOpen: (idx: number) => void;
 }) {
   return (
     <div className="overflow-x-auto">
       <div className="flex gap-2 pb-1">
-        {members.map((m) => (
+        {members.map((m, i) => (
           <figure key={m.index} className="flex-none">
             {m.resource_uuid && (
-              <img
-                src={`/api/resources/${m.resource_uuid}/download`}
-                alt={m.label ?? `frame ${m.index}`}
-                className="block h-32 border border-rule"
-              />
+              <button
+                type="button"
+                onClick={() => onOpen(i)}
+                className="block bg-transparent border-0 p-0 cursor-zoom-in"
+                title="Click to enlarge"
+              >
+                <img
+                  src={`/api/resources/${m.resource_uuid}/download`}
+                  alt={m.label ?? `frame ${m.index}`}
+                  className="block h-32 border border-rule"
+                />
+              </button>
             )}
             {m.label && (
               <figcaption className="mono text-[10.5px] text-ink-fade text-center mt-1 tabular">

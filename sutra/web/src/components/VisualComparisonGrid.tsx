@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSweepVisuals } from "@/lib/queries";
 import type { Observable, VisualCell } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { ImageLightbox } from "@/components/ImageLightbox";
 
 /** Read + write the visual-comparison slice of the sweep page's URL state.
  *  See ArrayOverlayPlot for the matching pattern on its own slice. */
@@ -340,15 +341,36 @@ function Grid({
           </tbody>
         </table>
       </div>
-      {lightboxCell && (
-        <Lightbox
-          cell={lightboxCell}
-          frameIdx={frameIdx}
-          observable={observable}
-          onChangeFrame={setFrameIdx}
-          onClose={() => setLightboxCell(null)}
-        />
-      )}
+      <ImageLightbox
+        open={lightboxCell !== null}
+        frames={
+          lightboxCell
+            ? observable.dtype === "image_set"
+              ? lightboxCell.frames ?? []
+              : [{ resource_uuid: lightboxCell.resource_uuid, label: null }]
+            : []
+        }
+        frameIdx={frameIdx}
+        onChangeFrame={setFrameIdx}
+        onClose={() => setLightboxCell(null)}
+        title={observable.name}
+        subtitle={
+          lightboxCell ? (
+            <>
+              {Object.entries(lightboxCell.parameters)
+                .map(([k, v]) => `${k}=${v}`)
+                .join(" · ")}
+              {" · "}
+              <RunLink
+                uuid={lightboxCell.run_uuid}
+                className="text-ink-fade hover:text-accent transition-colors"
+              >
+                open run ↗
+              </RunLink>
+            </>
+          ) : null
+        }
+      />
     </div>
   );
 }
@@ -644,117 +666,6 @@ function FrameScrubber({
           />
         </div>
       )}
-    </div>
-  );
-}
-
-function Lightbox({
-  cell,
-  frameIdx,
-  observable,
-  onChangeFrame,
-  onClose,
-}: {
-  cell: VisualCell;
-  frameIdx: number;
-  observable: Observable;
-  onChangeFrame: (i: number) => void;
-  onClose: () => void;
-}) {
-  const isSet = observable.dtype === "image_set";
-  const frames = cell.frames ?? [];
-  const n = isSet ? frames.length : 1;
-  const idx = Math.max(0, Math.min(frameIdx, n - 1));
-  const resourceUuid = isSet ? frames[idx]?.resource_uuid : cell.resource_uuid;
-  const frameLabel = isSet ? frames[idx]?.label : null;
-
-  // The grid owns the global keyboard listener (← / → / Esc); the lightbox
-  // just renders the current shared frame and clickable controls.
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/70 p-6"
-      onClick={onClose}
-    >
-      <div
-        className="bg-paper border border-rule max-w-[90vw] max-h-[90vh] flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="flex items-baseline gap-3 border-b border-rule px-4 py-2">
-          <h3 className="serif text-[14px] font-semibold text-ink">
-            {observable.name}
-          </h3>
-          <span className="mono text-[11px] text-ink-soft tabular">
-            {Object.entries(cell.parameters)
-              .map(([k, v]) => `${k}=${v}`)
-              .join(" · ")}
-          </span>
-          <RunLink
-            uuid={cell.run_uuid}
-            className="mono text-[10.5px] uppercase tracking-wider text-ink-fade hover:text-accent transition-colors"
-          >
-            open run ↗
-          </RunLink>
-          <button
-            onClick={onClose}
-            className="ml-auto mono text-[12px] text-ink-fade hover:text-accent"
-            aria-label="Close"
-          >
-            ×
-          </button>
-        </header>
-        <div className="flex-1 overflow-auto p-4 flex items-center justify-center">
-          {resourceUuid ? (
-            <img
-              src={`/api/resources/${resourceUuid}/download`}
-              alt=""
-              className="max-w-full max-h-[70vh] object-contain"
-            />
-          ) : (
-            <div className="text-ink-fade italic">(no image)</div>
-          )}
-        </div>
-        {isSet && n > 1 && (
-          <footer className="border-t border-rule px-4 py-2 flex items-center gap-3">
-            <button
-              onClick={() => onChangeFrame(Math.max(0, idx - 1))}
-              disabled={idx === 0}
-              className={cn(
-                "mono text-[11px] uppercase tracking-wider border border-rule px-2 h-7 transition-colors",
-                idx === 0
-                  ? "text-ink-fade/40 cursor-not-allowed"
-                  : "text-ink-soft hover:text-ink hover:border-ink-soft",
-              )}
-            >
-              ← prev
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={n - 1}
-              value={idx}
-              onChange={(e) => onChangeFrame(Number(e.target.value))}
-              className="flex-1 accent-accent"
-            />
-            <button
-              onClick={() => onChangeFrame(Math.min(n - 1, idx + 1))}
-              disabled={idx === n - 1}
-              className={cn(
-                "mono text-[11px] uppercase tracking-wider border border-rule px-2 h-7 transition-colors",
-                idx === n - 1
-                  ? "text-ink-fade/40 cursor-not-allowed"
-                  : "text-ink-soft hover:text-ink hover:border-ink-soft",
-              )}
-            >
-              next →
-            </button>
-            <span className="mono text-[11px] text-ink tabular whitespace-nowrap">
-              {idx + 1} / {n}
-              {frameLabel ? ` · ${frameLabel}` : ""}
-            </span>
-          </footer>
-        )}
-      </div>
     </div>
   );
 }
