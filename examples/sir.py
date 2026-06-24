@@ -219,7 +219,7 @@ def _run_one(sweep, *, R0: float, N: int, rewire: float, seed: int, n_steps: int
         # network resource
         graphml_path = Path(tempfile.mkstemp(suffix=".graphml", prefix="ws_")[1])
         write_graphml(out["edges"], out["deg"], graphml_path)
-        run.attach_resource("network", graphml_path,
+        run.attach_resource("network.graphml", graphml_path,
                             resource_type="graph", mime_type="application/xml")
         graphml_path.unlink()
 
@@ -233,7 +233,7 @@ def _run_one(sweep, *, R0: float, N: int, rewire: float, seed: int, n_steps: int
             f.create_dataset("deg", data=out["deg"])
             f.attrs.update({"N": N, "R0": R0, "rewire": rewire,
                             "seed": seed, "p_inf": out["p_inf"]})
-        run.attach_resource("trajectory", h5_path,
+        run.attach_resource("trajectory.h5", h5_path,
                             resource_type="trajectory",
                             mime_type="application/x-hdf5")
         h5_path.unlink()

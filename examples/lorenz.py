@@ -170,7 +170,7 @@ def _run_one(sweep, *, sigma: float, rho: float, beta: float,
             f.attrs.update({"sigma": sigma, "rho": rho, "beta": beta,
                             "x0": x0, "dt": dt, "n_steps": n_steps,
                             "lyapunov": lyap})
-        run.attach_resource("trajectory", h5_path,
+        run.attach_resource("trajectory.h5", h5_path,
                             resource_type="trajectory",
                             mime_type="application/x-hdf5")
         h5_path.unlink()

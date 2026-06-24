@@ -205,7 +205,7 @@ def _execute_sweep(cat, sweep, grid, n_steps: int) -> None:
         T_hist, res, x, times = solve(k=k, nx=nx, source_amp=src, n_steps=n_steps)
         spacetime_png = _render_spacetime(T_hist, x, times)
         with cat.resume_run(run_id) as run:
-            run.attach_resource("trajectory", h5_file, resource_type="trajectory",
+            run.attach_resource("trajectory.h5", h5_file, resource_type="trajectory",
                                 mime_type="application/x-hdf5")
             run.record("result.residuals", res)
             run.record("result.T_final",   T_hist[-1])

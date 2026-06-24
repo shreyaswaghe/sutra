@@ -762,12 +762,48 @@ def download_resource(resource_uuid: str, inline: bool = False):
             media_type = "text/plain; charset=utf-8"
         else:
             media_type = "application/octet-stream"
+    # If the stored name lacks an extension but the mime type is informative,
+    # derive one so the browser saves with the right extension and double-click
+    # opens it in the right app.
+    filename = res.name
+    if "." not in filename:
+        ext = _ext_for_mime(media_type) or _ext_for_resource_type(res.resource_type)
+        if ext:
+            filename = f"{filename}{ext}"
     return FileResponse(
         str(file_path),
-        filename=res.name,
+        filename=filename,
         media_type=media_type,
         content_disposition_type="inline" if inline else "attachment",
     )
+
+
+_MIME_EXT = {
+    "application/x-hdf5":   ".h5",
+    "application/x-numpy":  ".npy",
+    "application/xml":      ".xml",
+    "text/yaml":            ".yaml",
+    "image/png":            ".png",
+    "image/jpeg":           ".jpg",
+    "application/json":     ".json",
+    "video/mp4":            ".mp4",
+    "video/webm":           ".webm",
+}
+_RESOURCE_TYPE_EXT = {
+    "trajectory":         ".h5",
+    "graph":              ".graphml",
+    "initial_condition":  ".npy",
+}
+
+
+def _ext_for_mime(mime: str | None) -> str | None:
+    if not mime:
+        return None
+    return _MIME_EXT.get(mime.split(";", 1)[0].strip().lower())
+
+
+def _ext_for_resource_type(rtype: str | None) -> str | None:
+    return _RESOURCE_TYPE_EXT.get(rtype or "")
 
 
 # ── Current catalogue ─────────────────────────────────────────────────────

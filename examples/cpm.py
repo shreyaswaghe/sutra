@@ -230,7 +230,7 @@ def _run_one(sweep, *, L: int, n_cells: int, T: float,
         with tempfile.NamedTemporaryFile(suffix=".npy", delete=False) as tf:
             np.save(tf, out["seed_lattice"])
             seed_path = Path(tf.name)
-        run.attach_resource("seed_lattice", seed_path,
+        run.attach_resource("seed_lattice.npy", seed_path,
                             resource_type="initial_condition",
                             mime_type="application/x-numpy")
         seed_path.unlink()
@@ -245,7 +245,7 @@ def _run_one(sweep, *, L: int, n_cells: int, T: float,
             f.attrs.update({"L": L, "n_cells": n_cells, "T": T,
                             "J_hom": J_hom, "J_het": J_het, "seed": seed,
                             "mc_sweeps": mc_sweeps})
-        run.attach_resource("trajectory", h5_path,
+        run.attach_resource("trajectory.h5", h5_path,
                             resource_type="trajectory",
                             mime_type="application/x-hdf5")
         h5_path.unlink()

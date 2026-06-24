@@ -599,15 +599,12 @@ class Store:
         self, sweep_id: int, observable_name: str
     ) -> list[tuple[ObservableValue, Run]]:
         """Return (ObservableValue, Run) for every run in sweep that has this visual observable."""
+        # get_observable_by_name resolves both sweep-local rows and
+        # catalogue-scoped rows the sweep subscribed to via SweepObservable.
+        obs = self.get_observable_by_name(sweep_id, observable_name)
+        if obs is None:
+            return []
         with self.session() as s:
-            obs = s.exec(
-                select(Observable).where(
-                    Observable.sweep_id == sweep_id,
-                    Observable.name == observable_name,
-                )
-            ).first()
-            if obs is None:
-                return []
             rows = s.exec(
                 select(ObservableValue, Run)
                 .join(Run, col(ObservableValue.run_id) == col(Run.id))

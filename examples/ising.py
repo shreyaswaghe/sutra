@@ -175,7 +175,7 @@ def _run_one(sweep, *, T: float, L: int, seed: int,
             f.create_dataset("final",     data=out["final"])
             f.attrs.update({"T": T, "L": L, "seed": seed,
                             "n_equil": n_equil, "n_measure": n_measure})
-        run.attach_resource("trajectory", h5_path,
+        run.attach_resource("trajectory.h5", h5_path,
                             resource_type="trajectory",
                             mime_type="application/x-hdf5")
         h5_path.unlink()
