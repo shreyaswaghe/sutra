@@ -90,6 +90,7 @@ export interface SweepInfo {
   parameter_keys: string[];
   created_at: string;
   n_runs: number;
+  n_stale: number;
   status_counts: Record<string, number>;
   /** ISO timestamps of each run's started_at (or completed_at fallback). */
   run_timestamps: (string | null)[];

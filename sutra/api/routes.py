@@ -816,6 +816,7 @@ def catalogue_summary():
             "parameter_keys": list(sw.parameter_schema.keys()),
             "created_at": sw.created_at,
             "n_runs": len(runs),
+            "n_stale": sum(1 for r in runs if r.is_stale),
             "status_counts": dict(status_counts),
             "run_timestamps": run_timestamps,
         })

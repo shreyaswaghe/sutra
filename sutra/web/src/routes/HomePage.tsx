@@ -601,7 +601,7 @@ function SweepTableRow({
   indent: boolean;
   showStudiesCol?: boolean;
 }) {
-  const staleN = 0; // sweep-level stale aggregation not yet exposed
+  const staleN = sweep.n_stale ?? 0;
   const ctx = useContextMenu(sweepMenuItems(sweep.uuid));
   return (
     <>
@@ -774,9 +774,12 @@ function useMemoFilteredSweeps({
         if (!ids.includes(studyFilter)) return false;
       }
       if (filter !== "all") {
-        if (filter === "stale") return false; // sweep-level stale not exposed yet
-        const counts = sw.status_counts ?? {};
-        if ((counts[filter] ?? 0) === 0) return false;
+        if (filter === "stale") {
+          if ((sw.n_stale ?? 0) === 0) return false;
+        } else {
+          const counts = sw.status_counts ?? {};
+          if ((counts[filter] ?? 0) === 0) return false;
+        }
       }
       return true;
     });
