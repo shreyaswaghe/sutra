@@ -17,7 +17,19 @@ from typing import Any
 import pandas as pd
 
 from ..core.store import Store
-from ..ui.plot_utils import _apply_user_vars
+
+
+def _plot_includes_sweep(cfg: dict, sweep_uuid: str) -> bool:
+    """Mirror of api.routes._candidate_sweep_pool: null sweep_uuids = all sweeps."""
+    explicit = cfg.get("sweep_uuids")
+    return explicit is None or sweep_uuid in explicit
+
+
+def _plot_scope_str(cfg: dict) -> str:
+    explicit = cfg.get("sweep_uuids")
+    if explicit is None:
+        return "all sweeps (auto)"
+    return f"{len(explicit)} curated sweep(s)" if explicit else "none"
 
 # ── Schemas sent to the model ──────────────────────────────────────────────────
 
@@ -298,15 +310,9 @@ class ToolHandler:
     # ── Dataframe helpers ──────────────────────────────────────────────────
 
     def _sweep_df(self, sweep_id: int) -> pd.DataFrame:
-        """Return scalar-values dataframe with derived (user) variables applied."""
+        """Scalar-values dataframe for a sweep."""
         rows = self._store.list_scalar_values_for_sweep(sweep_id)
-        if not rows:
-            return pd.DataFrame()
-        df = pd.DataFrame(rows)
-        user_vars = self._store.get_user_vars(sweep_id)
-        if user_vars:
-            df, _ = _apply_user_vars(df, user_vars)
-        return df
+        return pd.DataFrame(rows) if rows else pd.DataFrame()
 
     # ── UUID resolution helpers ────────────────────────────────────────────
 
@@ -508,11 +514,13 @@ class ToolHandler:
     # ── list_named_plots ──────────────────────────────────────────────────
 
     def _tool_list_named_plots(self, sweep_uuid: str = "") -> str:
+        plots = self._store.list_named_plots(self._catalogue_id)
         if sweep_uuid:
             sw = self._resolve_sweep(sweep_uuid)
-            plots = self._store.list_named_plots_for_sweep(sw.id)
-        else:
-            plots = self._store.list_named_plots(self._catalogue_id)
+            plots = [
+                p for p in plots
+                if _plot_includes_sweep(json.loads(p.config_json) if p.config_json else {}, sw.uuid)
+            ]
 
         if not plots:
             return "No named plots found."
@@ -521,19 +529,10 @@ class ToolHandler:
         for p in plots:
             cfg = json.loads(p.config_json) if p.config_json else {}
             pt = cfg.get("plot_type", "unknown")
-            refs = self._store.list_plot_refs(p.id)
-            sources = []
-            for ref in refs:
-                if ref.sweep_id:
-                    sw = self._store.get_sweep(ref.sweep_id)
-                    sources.append(f"sweep:{sw.uuid if sw else ref.sweep_id}" + (f"({ref.label})" if ref.label else ""))
-                elif ref.run_ids_json:
-                    run_ids = json.loads(ref.run_ids_json)
-                    sources.append(f"{len(run_ids)} fixed run(s)")
+            scope = _plot_scope_str(cfg)
             bookmarked = " [bookmarked]" if p.bookmarked else ""
             lines.append(
-                f"plot_uuid={p.uuid}  name={p.name!r}  type={pt}"
-                f"  sources=[{', '.join(sources)}]{bookmarked}"
+                f"plot_uuid={p.uuid}  name={p.name!r}  type={pt}  sources={scope}{bookmarked}"
             )
         return "\n".join(lines)
 
@@ -545,13 +544,13 @@ class ToolHandler:
             return f"Plot '{plot_uuid}' not found."
 
         cfg = json.loads(plot.config_json) if plot.config_json else {}
-        refs = self._store.list_plot_refs(plot.id)
 
         parts = [
             f"Plot {plot.uuid}: {plot.name!r}",
             f"  type:      {cfg.get('plot_type', 'scatter')}",
             f"  bookmarked: {plot.bookmarked}",
             f"  updated:   {plot.updated_at}",
+            f"  sources:   {_plot_scope_str(cfg)}",
         ]
 
         # Axis / column config
@@ -565,25 +564,11 @@ class ToolHandler:
         if axis_parts:
             parts.append("  axes:      " + "  ".join(axis_parts))
 
-        # Other config keys
-        skip = {"plot_type"} | set(axis_keys)
+        # Other config keys (skip sweep_uuids — covered by sources line above)
+        skip = {"plot_type", "sweep_uuids"} | set(axis_keys)
         extras = {k: v for k, v in cfg.items() if k not in skip and v not in (None, "", [])}
         if extras:
             parts.append(f"  config:    {json.dumps(extras)}")
-
-        # Data sources
-        if refs:
-            parts.append("  sources:")
-            for ref in refs:
-                if ref.sweep_id:
-                    sw = self._store.get_sweep(ref.sweep_id)
-                    sw_uuid = sw.uuid if sw else str(ref.sweep_id)
-                    label = f" label={ref.label!r}" if ref.label else ""
-                    aliases = f" aliases={ref.aliases_json}" if ref.aliases_json else ""
-                    parts.append(f"    sweep:{sw_uuid}{label}{aliases}")
-                elif ref.run_ids_json:
-                    run_ids = json.loads(ref.run_ids_json)
-                    parts.append(f"    fixed runs: {len(run_ids)} run(s)")
 
         return "\n".join(parts)
 

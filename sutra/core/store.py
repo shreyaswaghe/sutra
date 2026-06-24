@@ -23,8 +23,6 @@ from .models import (
     Observable,
     ObservableDtype,
     ObservableValue,
-    PlotCard,
-    PlotRef,
     Resource,
     Run,
     RunStatus,
@@ -60,10 +58,7 @@ class Store:
                 "ALTER TABLE catalogue ADD COLUMN uuid TEXT",
                 "ALTER TABLE observable ADD COLUMN uuid TEXT",
                 "ALTER TABLE observablevalue ADD COLUMN uuid TEXT",
-                "ALTER TABLE plot_card ADD COLUMN uuid TEXT",
                 "ALTER TABLE observablevalue ADD COLUMN resource_id INTEGER REFERENCES resource(id)",
-                "ALTER TABLE plot_card ADD COLUMN is_template BOOLEAN NOT NULL DEFAULT 0",
-                "ALTER TABLE plot_card ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE sweep ADD COLUMN user_vars JSON NOT NULL DEFAULT '[]'",
                 "ALTER TABLE run ADD COLUMN is_stale BOOLEAN NOT NULL DEFAULT 0",
                 "ALTER TABLE observablevalue ADD COLUMN is_stale BOOLEAN NOT NULL DEFAULT 0",
@@ -78,7 +73,7 @@ class Store:
             for table, prefix in (
                 ("run", "run"), ("resource", "resource"), ("sweep", "sweep"),
                 ("catalogue", "cat"), ("observable", "obs"),
-                ("observablevalue", "obsval"), ("plot_card", "pc"),
+                ("observablevalue", "obsval"),
             ):
                 rows = conn.execute(
                     text(f"SELECT id FROM {table} WHERE uuid IS NULL")
@@ -1083,129 +1078,6 @@ class Store:
                 )
             ]
 
-    # ── PlotCard ──────────────────────────────────────────────────────────
-
-    def upsert_plot_card(
-        self,
-        *,
-        sweep_id: int | None = None,
-        run_id: int | None = None,
-        name: str,
-        config: dict,
-        bookmarked: bool = False,
-        is_template: bool = False,
-        sort_order: int = 0,
-        db_id: str | None = None,
-    ) -> PlotCard:
-        now = datetime.now(timezone.utc)
-        config_json = _json.dumps(config)
-        with self.session() as s:
-            row: PlotCard | None = None
-            if db_id is not None:
-                row = s.exec(select(PlotCard).where(PlotCard.uuid == db_id)).first()
-            if row is None:
-                stmt = select(PlotCard).where(PlotCard.name == name)
-                if sweep_id is not None:
-                    stmt = stmt.where(PlotCard.sweep_id == sweep_id)
-                if run_id is not None:
-                    stmt = stmt.where(PlotCard.run_id == run_id)
-                row = s.exec(stmt).first()
-            if row:
-                row.config_json = config_json
-                row.bookmarked = bookmarked
-                row.is_template = is_template
-                row.sort_order = sort_order
-                row.updated_at = now
-                s.add(row)
-                s.commit()
-                s.refresh(row)
-                return _detach(row)
-            row = PlotCard(
-                sweep_id=sweep_id, run_id=run_id, name=name,
-                config_json=config_json, bookmarked=bookmarked,
-                is_template=is_template, sort_order=sort_order,
-                created_at=now, updated_at=now,
-            )
-            s.add(row)
-            s.commit()
-            s.refresh(row)
-            return _detach(row)
-
-    def get_plot_cards(
-        self,
-        *,
-        sweep_id: int | None = None,
-        run_id: int | None = None,
-    ) -> list[PlotCard]:
-        with self.session() as s:
-            stmt = select(PlotCard)
-            if sweep_id is not None:
-                stmt = stmt.where(PlotCard.sweep_id == sweep_id)
-            if run_id is not None:
-                stmt = stmt.where(PlotCard.run_id == run_id)
-            stmt = stmt.order_by(PlotCard.bookmarked.desc(), PlotCard.updated_at.desc())
-            return [_detach(r) for r in s.exec(stmt).all()]
-
-    def list_templates_for_sweep(self, sweep_id: int) -> list[PlotCard]:
-        """Return sweep-level template cards ordered by sort_order."""
-        with self.session() as s:
-            stmt = (
-                select(PlotCard)
-                .where(PlotCard.sweep_id == sweep_id, PlotCard.is_template == True)  # noqa: E712
-                .order_by(PlotCard.sort_order, PlotCard.created_at)
-            )
-            return [_detach(r) for r in s.exec(stmt).all()]
-
-    def set_plot_card_template(self, card_uuid: str, is_template: bool) -> PlotCard:
-        """Promote a sweep-level card to a template (or demote it)."""
-        with self.session() as s:
-            row = s.exec(select(PlotCard).where(PlotCard.uuid == card_uuid)).first()
-            if row is None:
-                raise ValueError(f"PlotCard {card_uuid!r} not found")
-            row.is_template = is_template
-            row.updated_at = datetime.now(timezone.utc)
-            s.add(row)
-            s.commit()
-            s.refresh(row)
-            return _detach(row)
-
-    def update_plot_card_sort_order(self, card_uuid: str, sort_order: int) -> None:
-        with self.session() as s:
-            row = s.exec(select(PlotCard).where(PlotCard.uuid == card_uuid)).first()
-            if row:
-                row.sort_order = sort_order
-                row.updated_at = datetime.now(timezone.utc)
-                s.add(row)
-                s.commit()
-
-    def list_bookmarked_plot_cards(self) -> list[PlotCard]:
-        with self.session() as s:
-            stmt = (
-                select(PlotCard)
-                .where(PlotCard.bookmarked == True)  # noqa: E712
-                .order_by(PlotCard.updated_at.desc())
-            )
-            return [_detach(r) for r in s.exec(stmt).all()]
-
-    def toggle_plot_card_bookmark(self, card_uuid: str) -> PlotCard:
-        with self.session() as s:
-            row = s.exec(select(PlotCard).where(PlotCard.uuid == card_uuid)).first()
-            if row is None:
-                raise ValueError(f"PlotCard {card_uuid!r} not found")
-            row.bookmarked = not row.bookmarked
-            row.updated_at = datetime.now(timezone.utc)
-            s.add(row)
-            s.commit()
-            s.refresh(row)
-            return _detach(row)
-
-    def delete_plot_card(self, card_uuid: str) -> None:
-        with self.session() as s:
-            row = s.exec(select(PlotCard).where(PlotCard.uuid == card_uuid)).first()
-            if row:
-                s.delete(row)
-                s.commit()
-
     def list_scalar_values_for_runs(self, run_ids: list[int]) -> list[dict[str, Any]]:
         """Like list_scalar_values_for_sweep but for an explicit list of run IDs."""
         if not run_ids:
@@ -1301,43 +1173,6 @@ class Store:
             )
             return [_detach(r) for r in s.exec(stmt).all()]
 
-    def list_named_plots_for_sweep(self, sweep_id: int) -> list[NamedPlot]:
-        with self.session() as s:
-            plot_ids = [
-                r.plot_id for r in s.exec(
-                    select(PlotRef).where(PlotRef.sweep_id == sweep_id)
-                ).all()
-            ]
-            if not plot_ids:
-                return []
-            return [
-                _detach(r) for r in s.exec(
-                    select(NamedPlot)
-                    .where(NamedPlot.id.in_(plot_ids))
-                    .order_by(NamedPlot.updated_at.desc())
-                ).all()
-            ]
-
-    def list_named_plots_for_run(self, run_id: int) -> list[NamedPlot]:
-        """Find named plots that have a fixed-run PlotRef containing this run_id."""
-        with self.session() as s:
-            run_refs = s.exec(
-                select(PlotRef).where(PlotRef.run_ids_json.isnot(None))
-            ).all()
-            plot_ids = {
-                ref.plot_id for ref in run_refs
-                if run_id in (_json.loads(ref.run_ids_json) or [])
-            }
-            if not plot_ids:
-                return []
-            return [
-                _detach(r) for r in s.exec(
-                    select(NamedPlot)
-                    .where(NamedPlot.id.in_(plot_ids))
-                    .order_by(NamedPlot.updated_at.desc())
-                ).all()
-            ]
-
     def toggle_named_plot_bookmark(self, uuid: str) -> NamedPlot:
         with self.session() as s:
             row = s.exec(select(NamedPlot).where(NamedPlot.uuid == uuid)).first()
@@ -1354,42 +1189,8 @@ class Store:
         with self.session() as s:
             row = s.exec(select(NamedPlot).where(NamedPlot.uuid == uuid)).first()
             if row:
-                for ref in s.exec(select(PlotRef).where(PlotRef.plot_id == row.id)).all():
-                    s.delete(ref)
                 s.delete(row)
                 s.commit()
-
-    # ── PlotRef ───────────────────────────────────────────────────────────
-
-    def set_plot_refs(self, plot_id: int, refs: list[dict]) -> list[PlotRef]:
-        """Replace all refs for a plot.  Each ref dict has keys:
-        sweep_id (int) OR run_ids (list[int]), plus optional label and aliases (dict)."""
-        with self.session() as s:
-            for old in s.exec(select(PlotRef).where(PlotRef.plot_id == plot_id)).all():
-                s.delete(old)
-            new_refs = []
-            for r in refs:
-                ref = PlotRef(
-                    plot_id=plot_id,
-                    sweep_id=r.get("sweep_id"),
-                    run_ids_json=_json.dumps(r["run_ids"]) if r.get("run_ids") else None,
-                    label=r.get("label"),
-                    aliases_json=_json.dumps(r["aliases"]) if r.get("aliases") else None,
-                )
-                s.add(ref)
-                new_refs.append(ref)
-            s.commit()
-            for ref in new_refs:
-                s.refresh(ref)
-            return [_detach(r) for r in new_refs]
-
-    def list_plot_refs(self, plot_id: int) -> list[PlotRef]:
-        with self.session() as s:
-            return [
-                _detach(r) for r in s.exec(
-                    select(PlotRef).where(PlotRef.plot_id == plot_id)
-                ).all()
-            ]
 
     def create_named_plot(self, catalogue_id: int, name: str, config: dict) -> NamedPlot:
         with self.session() as s:
@@ -1414,37 +1215,9 @@ class Store:
 
     def delete_named_plot_by_id(self, plot_id: int) -> None:
         with self.session() as s:
-            for ref in s.exec(select(PlotRef).where(PlotRef.plot_id == plot_id)).all():
-                s.delete(ref)
             p = s.exec(select(NamedPlot).where(NamedPlot.id == plot_id)).first()
             if p:
                 s.delete(p)
-            s.commit()
-
-    def add_plot_ref(
-        self,
-        plot_id: int,
-        sweep_id: int | None = None,
-        run_ids: list[int] | None = None,
-        label: str | None = None,
-    ) -> PlotRef:
-        with self.session() as s:
-            ref = PlotRef(
-                plot_id=plot_id,
-                sweep_id=sweep_id,
-                run_ids_json=_json.dumps(run_ids) if run_ids else None,
-                label=label,
-            )
-            s.add(ref)
-            s.commit()
-            s.refresh(ref)
-            return _detach(ref)
-
-    def remove_plot_ref(self, ref_id: int) -> None:
-        with self.session() as s:
-            ref = s.exec(select(PlotRef).where(PlotRef.id == ref_id)).first()
-            if ref:
-                s.delete(ref)
                 s.commit()
 
     def delete_resource(self, resource_id: int) -> tuple[str | None, bool]:

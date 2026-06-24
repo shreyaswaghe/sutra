@@ -38,16 +38,8 @@ def _new_obs_value_uuid() -> str:
     return _new_uuid("obsval")
 
 
-def _new_plot_card_uuid() -> str:
-    return _new_uuid("pc")
-
-
 def _new_named_plot_uuid() -> str:
     return _new_uuid("nplot")
-
-
-def _new_plot_ref_uuid() -> str:
-    return _new_uuid("pref")
 
 
 def _new_image_set_member_uuid() -> str:
@@ -180,23 +172,6 @@ class ObservableValue(SQLModel, table=True):
     is_stale: bool = Field(default=False)
 
 
-class PlotCard(SQLModel, table=True):
-    __tablename__ = "plot_card"
-    id: Optional[int] = Field(default=None, primary_key=True)
-    uuid: str = Field(default_factory=_new_plot_card_uuid, index=True)
-    sweep_id: Optional[int] = Field(default=None, foreign_key="sweep.id", index=True)
-    run_id: Optional[int] = Field(default=None, foreign_key="run.id", index=True)
-    name: str
-    config_json: str  # full card config as JSON
-    bookmarked: bool = Field(default=False)
-    # is_template=True: sweep-level card inherited by all run Plots tabs
-    is_template: bool = Field(default=False)
-    # sort_order: display position within a sweep or run's card list
-    sort_order: int = Field(default=0)
-    created_at: datetime = Field(default_factory=_utcnow)
-    updated_at: datetime = Field(default_factory=_utcnow)
-
-
 class NamedPlot(SQLModel, table=True):
     __tablename__ = "named_plot"
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -208,18 +183,6 @@ class NamedPlot(SQLModel, table=True):
     is_stale: bool = Field(default=False)
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)
-
-
-class PlotRef(SQLModel, table=True):
-    __tablename__ = "plot_ref"
-    id: Optional[int] = Field(default=None, primary_key=True)
-    uuid: str = Field(default_factory=_new_plot_ref_uuid, index=True)
-    plot_id: int = Field(foreign_key="named_plot.id", index=True)
-    # Either sweep_id (whole sweep, dynamic) OR run_ids_json (fixed set of run IDs)
-    sweep_id: Optional[int] = Field(default=None, foreign_key="sweep.id", index=True)
-    run_ids_json: Optional[str] = None  # JSON list[int]
-    label: Optional[str] = None         # display label for legend
-    aliases_json: Optional[str] = None  # JSON dict: {"source_col": "canonical_col"}
 
 
 class ImageSetMember(SQLModel, table=True):

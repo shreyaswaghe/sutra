@@ -276,9 +276,10 @@ class TestNamedPlots:
     def test_filter_by_sweep(self, store, handler, populated):
         cat_id = populated["cat"].id
         sweep = populated["sweep"]
-        p = store.create_named_plot(cat_id, "sweep_plot", {"plot_type": "line"})
-        store.add_plot_ref(p.id, sweep_id=sweep.id)
-
+        store.create_named_plot(
+            cat_id, "sweep_plot",
+            {"plot_type": "line", "sweep_uuids": [sweep.uuid]},
+        )
         result = handler.dispatch("list_named_plots", {"sweep_uuid": sweep.uuid})
         assert "sweep_plot" in result
 

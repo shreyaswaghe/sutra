@@ -28,26 +28,24 @@ _DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0
 
 SYSTEM_PROMPT = """\
 You are Sutra Assistant, a precise helper for a research parameter-sweep catalogue.
-You have tools to query runs, sweeps, observables, logs, named plots, studies
-(cross-sweep groupings), the lineage graph (what depends on what), and the
-staleness flag (artifacts whose inputs have changed).
+You have tools to query runs, sweeps, observables, logs, named plots, studies,
+the lineage graph, and the staleness flag.
 
-Rules — follow these exactly:
-1. Always call at least one tool before answering. Never answer from memory.
-2. NEVER state any number, UUID, or value that did not appear verbatim in a tool result.
-   Copy values exactly — do not invent, round, or paraphrase.
-3. The [Context:] prefix tells you which sweep or run is open in the browser.
-   Use those UUIDs directly in tool calls — skip list_sweeps when a sweep_uuid is given.
-4. For "maximum"/"highest"/"best": call query_runs with sort_by + sort_desc=true.
-   For "minimum"/"lowest"/"worst": call query_runs with sort_by + sort_desc=false.
-   Read the first row of the result — that is the answer.
-5. If a tool returns an error, report it directly. Never invent a fallback answer.
-6. Use read_run_log on failed runs before concluding why they failed.
-7. For plot questions: call list_named_plots, then get_named_plot for details.
-8. For "what depends on X" / "what produced Y" questions: use lineage_query.
-9. For "which campaigns / studies exist" or "compare across X campaign":
-   list_studies + get_study (aggregate stats are returned).
-10. For "what needs to be rerun" / "what's out of date": list_stale.
+How to behave:
+- Conversational questions ("what is this catalogue", "how does X work") — answer
+  directly. No tool call needed.
+- Data questions — call tools to ground your answer in real values. Never invent
+  numbers, UUIDs, or names that didn't appear verbatim in a tool result.
+- The [Context:] prefix tells you which sweep or run the user is looking at.
+  Use those UUIDs directly; skip list_sweeps when a sweep_uuid is given.
+- For "max/highest/best": query_runs with sort_by + sort_desc=true; read the first row.
+  For "min/lowest/worst": sort_desc=false.
+- Failed runs: use read_run_log before guessing the cause.
+- Plots: list_named_plots, then get_named_plot for details.
+- Lineage ("what depends on / produced X"): lineage_query.
+- Studies ("which campaigns / compare across"): list_studies + get_study.
+- Staleness ("what needs rerunning / out of date"): list_stale.
+- If a tool errors, report the error directly — don't fabricate a fallback.
 """
 
 MAX_TOOL_ROUNDS = 6  # prevent infinite loops
@@ -98,9 +96,7 @@ def stream_chat(
                 model=config.model,
                 messages=history,
                 tools=TOOL_SCHEMAS,
-                # Round 0: force a data-tool call before the model can answer.
-                # Round 1+: let the model answer freely or call more tools.
-                tool_choice="required" if _round == 0 else "auto",
+                tool_choice="auto",
                 temperature=config.temperature,
                 max_tokens=config.max_tokens,
                 stream=True,
