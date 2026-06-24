@@ -1,11 +1,16 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useRunDetail } from "@/lib/queries";
 import { StatusDot } from "@/components/StatusDot";
 import { CopyButton } from "@/components/CopyButton";
 import type { ArtifactEdgeRow, Resource, Run, RunNav, RunValue, Study, Sweep } from "@/lib/api";
 import { fmtNumber } from "@/lib/notation";
 import { cn } from "@/lib/utils";
+
+// Lazy — Plotly is heavy and only matters when the run actually has arrays.
+const ArrayCard = lazy(() =>
+  import("@/components/ArrayCard").then((m) => ({ default: m.ArrayCard })),
+);
 
 export function RunDetailPage() {
   const { runId } = useParams({ from: "/runs/$runId" });
@@ -68,7 +73,19 @@ export function RunDetailPage() {
 
       {arrays.length > 0 && (
         <Section title="Arrays" count={arrays.length}>
-          <ArrayList arrays={arrays} />
+          <Suspense
+            fallback={
+              <div className="border border-rule h-[120px] flex items-center justify-center text-[12px] text-ink-fade italic">
+                loading plot engine…
+              </div>
+            }
+          >
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              {arrays.map((v) => (
+                <ArrayCard key={v.value_uuid} runId={id} value={v} />
+              ))}
+            </div>
+          </Suspense>
         </Section>
       )}
 
@@ -437,49 +454,7 @@ function StageGroup({
   );
 }
 
-// ─── Arrays / visuals ────────────────────────────────────────────────────────
-
-function ArrayList({ arrays }: { arrays: RunValue[] }) {
-  return (
-    <div className="border border-rule">
-      <table className="w-full border-collapse">
-        <tbody>
-          {arrays.map((v) => (
-            <tr
-              key={v.value_uuid}
-              className={cn(
-                "border-b border-rule last:border-b-0",
-                v.is_stale && "bg-accent-tint/30",
-              )}
-            >
-              <td className="px-3 py-1.5 mono text-[12px] text-ink w-1/2">
-                <CopyButton
-                  text={v.observable_uuid}
-                  label="observable UUID"
-                  hint="copy uuid"
-                  underline
-                  className="text-ink hover:text-accent"
-                >
-                  <span>{v.observable_name}</span>
-                </CopyButton>
-              </td>
-              <td className="px-3 py-1.5 mono text-[11.5px] tabular text-ink-soft">
-                {v.dtype}
-                {v.unit && <span className="text-ink-fade ml-2">[{v.unit}]</span>}
-              </td>
-              <td className="px-3 py-1.5 mono text-[10.5px] text-ink-fade tabular text-right">
-                {v.array_key ?? "—"}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="px-3 py-2 text-[11.5px] text-ink-fade italic border-t border-rule">
-        Inline array plotting lands with the plot canvas.
-      </p>
-    </div>
-  );
-}
+// ─── Visuals ─────────────────────────────────────────────────────────────────
 
 function VisualsList({ visuals }: { visuals: RunValue[] }) {
   return (

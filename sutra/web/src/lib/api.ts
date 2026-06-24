@@ -196,6 +196,26 @@ export interface NamedPlotDetail extends NamedPlot {
   observables: Observable[];
 }
 
+export interface ArrayPayload {
+  dtype: "array_1d" | "array_2d" | "array_3d";
+  shape: number[];
+  unit: string | null;
+  /** Nested list mirroring `shape`. Numeric leaves only. */
+  data: number[] | number[][] | number[][][];
+}
+
+export interface SweepArrayBatch {
+  observable: { name: string; dtype: string; unit: string | null };
+  runs: Array<{
+    run_id: number;
+    run_uuid: string;
+    parameters: Record<string, number | string | boolean | null>;
+    /** array_1d-flat list; array_2d would be number[][] but the UI only
+     *  points this endpoint at array_1d observables today. */
+    data: number[];
+  }>;
+}
+
 export interface VisualCell {
   run_id: number;
   run_uuid: string;
@@ -329,6 +349,14 @@ export const api = {
   sweepVisuals: (id: number, observableName: string) =>
     jsonFetch<VisualCell[]>(
       `/api/sweeps/${id}/visuals/${encodeURIComponent(observableName)}`,
+    ),
+  runArray: (runId: number, observableName: string) =>
+    jsonFetch<ArrayPayload>(
+      `/api/runs/${runId}/arrays/${encodeURIComponent(observableName)}`,
+    ),
+  sweepArrays: (sweepId: number, observableName: string) =>
+    jsonFetch<SweepArrayBatch>(
+      `/api/sweeps/${sweepId}/arrays/${encodeURIComponent(observableName)}`,
     ),
 
   run:       (id: number) => jsonFetch<Run>(`/api/runs/${id}`),

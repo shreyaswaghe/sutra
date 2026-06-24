@@ -351,6 +351,39 @@ def list_run_values(run_id: int):
     return _store.list_values_for_run(run_id)
 
 
+@router.get("/runs/{run_id}/arrays/{observable_name:path}")
+def get_run_array(run_id: int, observable_name: str):
+    """Fetch an array-typed observable's data as JSON for inline rendering.
+
+    Returns {dtype, shape, data} where data is a nested list. The catalogue
+    only stores arrays up through 3D; 4D+ would be unwieldy to ship as JSON
+    anyway. Callers that need raw bytes should reach for HDF5 directly.
+    """
+    if _array_store is None:
+        raise HTTPException(500, "ArrayStore not bound")
+    run = _store.get_run(run_id)
+    if run is None:
+        raise HTTPException(404, "Run not found")
+    obs = _store.get_observable_by_name(run.sweep_id, observable_name)
+    if obs is None:
+        raise HTTPException(404, f"Observable {observable_name!r} not declared on this sweep")
+    # Find the value row that points at the HDF5 dataset.
+    array_key = None
+    for v in _store.list_values_for_run(run_id):
+        if v.observable_id == obs.id and v.array_key:
+            array_key = v.array_key
+            break
+    if not array_key:
+        raise HTTPException(404, "No array value recorded for this run + observable")
+    arr = _array_store.read(array_key)
+    return {
+        "dtype": obs.dtype.value if hasattr(obs.dtype, "value") else obs.dtype,
+        "shape": list(arr.shape),
+        "unit": obs.unit,
+        "data": arr.tolist(),
+    }
+
+
 @router.get("/runs/{run_id}/resources")
 def list_run_resources(run_id: int):
     return _store.list_resources_for_run(run_id)
@@ -371,6 +404,55 @@ def list_run_visuals(run_id: int):
             "resource_uuid": res.uuid if res else None,
         })
     return result
+
+
+@router.get("/sweeps/{sweep_id}/arrays/{observable_name:path}")
+def list_sweep_arrays(sweep_id: int, observable_name: str):
+    """Return every run's array data for one array_1d / array_2d observable.
+
+    Used by the sweep page's array-overlay plot. Reads all arrays in one
+    HDF5 open via ArrayStore.read_batch — single open is what makes this
+    cheap enough to ship as JSON.
+
+    Caller is responsible for picking the right observable; we don't restrict
+    to 1D since callers may want to overlay 2D ⇒ each row → trace as well,
+    but in practice the UI only points this at array_1d observables.
+    """
+    if _array_store is None:
+        raise HTTPException(500, "ArrayStore not bound")
+    obs = _store.get_observable_by_name(sweep_id, observable_name)
+    if obs is None:
+        raise HTTPException(404, f"Observable {observable_name!r} not on this sweep")
+    runs = _store.list_runs(sweep_id)
+    # Collect (run, array_key) for every run that recorded this observable.
+    keys: list[str] = []
+    pairs: list[tuple] = []  # (run, key)
+    for r in runs:
+        for v in _store.list_values_for_run(r.id):
+            if v.observable_id == obs.id and v.array_key:
+                keys.append(v.array_key)
+                pairs.append((r, v.array_key))
+                break
+    batch = _array_store.read_batch(keys)
+    out: list[dict] = []
+    for r, key in pairs:
+        arr = batch.get(key)
+        if arr is None:
+            continue
+        out.append({
+            "run_id": r.id,
+            "run_uuid": r.uuid,
+            "parameters": r.parameters,
+            "data": arr.tolist(),
+        })
+    return {
+        "observable": {
+            "name": obs.name,
+            "dtype": obs.dtype.value if hasattr(obs.dtype, "value") else obs.dtype,
+            "unit": obs.unit,
+        },
+        "runs": out,
+    }
 
 
 @router.get("/sweeps/{sweep_id}/visuals/{observable_name:path}")

@@ -1,11 +1,19 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useSweepDetail } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
 import { StatusDot } from "@/components/StatusDot";
 import { CopyButton } from "@/components/CopyButton";
 import { SweepBacklinks } from "@/components/SweepBacklinks";
 import { VisualComparisonGrid } from "@/components/VisualComparisonGrid";
+
+// Plotly is heavy — only fetch the array-overlay chunk on sweep pages that
+// actually have array_1d observables.
+const ArrayOverlayPlot = lazy(() =>
+  import("@/components/ArrayOverlayPlot").then((m) => ({
+    default: m.ArrayOverlayPlot,
+  })),
+);
 import type { Observable, RunRow } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { fmtNumber } from "@/lib/notation";
@@ -61,6 +69,17 @@ export function SweepDetailPage() {
         scalarObs={scalarObs}
         nonScalarObs={nonScalarObs}
       />
+      {observables.some((o) => o.dtype === "array_1d") && (
+        <Suspense
+          fallback={
+            <div className="border border-rule h-[120px] flex items-center justify-center text-[12px] text-ink-fade italic">
+              loading array plot…
+            </div>
+          }
+        >
+          <ArrayOverlayPlot sweepId={sweep.id} observables={observables} />
+        </Suspense>
+      )}
       <VisualComparisonGrid sweepId={sweep.id} observables={observables} />
       <SweepBacklinks sweepId={sweep.id} />
     </div>

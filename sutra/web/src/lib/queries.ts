@@ -76,3 +76,23 @@ export function useSweepVisuals(sweepId: number, observableName: string | null) 
     enabled: !!observableName,
   });
 }
+
+export function useRunArray(
+  runId: number,
+  observableName: string,
+  enabled: boolean = true,
+) {
+  return useQuery({
+    queryKey: ["run", runId, "arrays", observableName] as const,
+    queryFn: () => api.runArray(runId, observableName),
+    enabled: enabled && !!observableName,
+  });
+}
+
+export function useSweepArrays(sweepId: number, observableName: string | null) {
+  return useQuery({
+    queryKey: ["sweep", sweepId, "arrays", observableName] as const,
+    queryFn: () => api.sweepArrays(sweepId, observableName as string),
+    enabled: !!observableName,
+  });
+}
