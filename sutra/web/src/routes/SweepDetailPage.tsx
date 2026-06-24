@@ -688,10 +688,13 @@ function RunRow({
           <Link
             to="/runs/$runUuid"
             params={{ runUuid: run.uuid }}
-            className="text-ink hover:text-accent transition-colors"
+            className={cn(
+              "text-ink hover:text-accent transition-colors break-all",
+              py === "py-px" ? "line-clamp-1" : "line-clamp-2",
+            )}
             title={run.uuid}
           >
-            {run.uuid.slice(0, 16)}…
+            {run.uuid}
           </Link>
         </td>
         <td className={cn("px-3", py)}>
