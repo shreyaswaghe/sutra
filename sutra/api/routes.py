@@ -144,6 +144,30 @@ def sweep_summary(sweep_id: int):
     return _store.list_scalar_values_for_sweep(sweep_id)
 
 
+@router.get("/sweeps/{sweep_id}/named-plots")
+def list_named_plots_for_sweep_route(sweep_id: int):
+    """Named plots whose auto-derived sources include this sweep. Used by
+    the sweep page to render backlinks ("plots that use this sweep")."""
+    sweep = _store.get_sweep(sweep_id)
+    if sweep is None:
+        raise HTTPException(404, "Sweep not found")
+    out: list[dict] = []
+    for plot in _store.list_named_plots(sweep.catalogue_id):
+        config = json.loads(plot.config_json) if plot.config_json else {}
+        excluded = set(config.get("excluded_sweep_uuids") or [])
+        if sweep.uuid in excluded:
+            continue
+        cols = [
+            c for c in [
+                config.get("x"), config.get("y"), config.get("color"),
+                *(config.get("extraYs") or []),
+            ] if c
+        ]
+        if all(_column_visible_to_sweep(c, sweep) for c in cols):
+            out.append(_serialize_named_plot(plot))
+    return out
+
+
 @router.get("/sweeps/{sweep_id}/detail")
 def sweep_detail(sweep_id: int):
     """One-shot payload for the Sweep Detail page.

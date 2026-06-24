@@ -1,23 +1,14 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { lazy, Suspense, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { useSweepDetail } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
 import { StatusDot } from "@/components/StatusDot";
 import { CopyButton } from "@/components/CopyButton";
+import { SweepBacklinks } from "@/components/SweepBacklinks";
 import type { Observable, RunRow } from "@/lib/api";
-import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { fmtNumber } from "@/lib/notation";
 import { useDblCopy } from "@/lib/useDblCopy";
-import { useSticky } from "@/lib/useSticky";
-import { buildColumnOptions, type PlotConfig } from "@/lib/plot";
-
-// Lazy-load the PlotCard — Plotly is ~4MB raw / 1.5MB gzipped, only worth
-// fetching when the user actually opens a sweep with charts.
-const PlotCard = lazy(() =>
-  import("@/components/PlotCard").then((m) => ({ default: m.PlotCard })),
-);
 
 export function SweepDetailPage() {
   const { sweepId } = useParams({ from: "/sweeps/$sweepId" });
@@ -69,211 +60,14 @@ export function SweepDetailPage() {
         scalarObs={scalarObs}
         nonScalarObs={nonScalarObs}
       />
-      <PlotsSection
-        sweepId={sweep.id}
-        runs={runs}
-        paramKeys={paramKeys}
-        scalarObs={scalarObs}
-      />
+      <SweepBacklinks sweepId={sweep.id} />
     </div>
   );
 }
 
-// ─── Plots section ───────────────────────────────────────────────────────────
-
-function PlotsSection({
-  sweepId,
-  runs,
-  paramKeys,
-  scalarObs,
-}: {
-  sweepId: number;
-  runs: RunRow[];
-  paramKeys: string[];
-  scalarObs: Observable[];
-}) {
-  const cols = useMemo(
-    () => buildColumnOptions(paramKeys, scalarObs),
-    [paramKeys, scalarObs],
-  );
-  const defaultPlots = useMemo<PlotConfig[]>(() => {
-    if (cols.length < 2 || scalarObs.length === 0) return [];
-    const firstScalar = cols.find((c) => c.kind === "scalar");
-    const firstParam  = cols.find((c) => c.kind === "param");
-    if (!firstScalar || !firstParam) return [];
-    return [
-      {
-        id: "default",
-        x: firstParam.key,
-        y: firstScalar.key,
-        kind: "auto",
-      },
-    ];
-  }, [cols, scalarObs.length]);
-
-  const [plots, setPlots] = useSticky<PlotConfig[]>(
-    `sutra:sweep:${sweepId}:plots`,
-    defaultPlots,
-  );
-
-  // Two-state model:
-  //   1. Scratch — title is local-only, lives in localStorage. The plot exists
-  //      on this sweep page and nowhere else.
-  //   2. Named — promoted via an explicit "save" button. Mirrored as a
-  //      NamedPlot row, gets a /plots/<uuid> detail page, appears in /plots.
-  //
-  // Once promoted, edits (title, axes, filter, etc.) sync to the server
-  // automatically. If the named plot is deleted elsewhere, the next sync 404s
-  // and we drop the local namedPlotUuid — the card reverts to scratch.
-  const qc = useQueryClient();
-  const syncTimers = useRef<Map<string, number>>(new Map());
-
-  function configForServer(cfg: PlotConfig): Record<string, unknown> {
-    const { namedPlotUuid: _np, id: _id, ...rest } = cfg;
-    return rest;
-  }
-
-  async function syncNamed(cfg: PlotConfig) {
-    if (!cfg.namedPlotUuid) return;
-    const name = (cfg.title ?? "").trim();
-    const patch: Parameters<typeof api.updateNamedPlot>[1] = {
-      config: configForServer(cfg),
-    };
-    if (name) patch.name = name;
-    try {
-      await api.updateNamedPlot(cfg.namedPlotUuid, patch);
-      qc.invalidateQueries({ queryKey: ["named-plots"] });
-      qc.invalidateQueries({ queryKey: ["named-plots", cfg.namedPlotUuid] });
-    } catch (e) {
-      // Server says the named plot is gone — orphan the local card.
-      const msg = String(e);
-      if (msg.includes("404")) {
-        setPlots((prev) =>
-          prev.map((p) =>
-            p.id === cfg.id ? { ...p, namedPlotUuid: null } : p,
-          ),
-        );
-      }
-    }
-  }
-
-  function scheduleSync(cfg: PlotConfig) {
-    if (!cfg.namedPlotUuid) return; // scratch plots don't talk to the server
-    const existing = syncTimers.current.get(cfg.id);
-    if (existing) window.clearTimeout(existing);
-    const t = window.setTimeout(() => {
-      syncTimers.current.delete(cfg.id);
-      syncNamed(cfg);
-    }, 600);
-    syncTimers.current.set(cfg.id, t);
-  }
-
-  async function promote(id: string) {
-    const cfg = plots.find((p) => p.id === id);
-    if (!cfg) return;
-    const name = (cfg.title ?? "").trim();
-    if (!name) {
-      window.alert("Give the plot a title before saving as named.");
-      return;
-    }
-    try {
-      const created = await api.createNamedPlot({
-        name,
-        config: configForServer(cfg),
-        sweep_id: sweepId,
-      });
-      setPlots((prev) =>
-        prev.map((p) =>
-          p.id === id ? { ...p, namedPlotUuid: created.uuid } : p,
-        ),
-      );
-      qc.invalidateQueries({ queryKey: ["named-plots"] });
-    } catch (e) {
-      window.alert(`Could not save named plot: ${e}`);
-    }
-  }
-
-  function addPlot() {
-    if (cols.length < 2) return;
-    const firstScalar = cols.find((c) => c.kind === "scalar") ?? cols[1];
-    const firstParam  = cols.find((c) => c.kind === "param") ?? cols[0];
-    setPlots((prev) => [
-      ...prev,
-      {
-        id: `plot-${Date.now().toString(36)}`,
-        x: firstParam.key,
-        y: firstScalar.key,
-        kind: "auto",
-      },
-    ]);
-  }
-
-  function update(id: string, next: PlotConfig) {
-    setPlots((prev) => prev.map((p) => (p.id === id ? next : p)));
-    scheduleSync(next);
-  }
-
-  function remove(id: string) {
-    // Local-only — the named plot stays in /plots and can still be re-opened
-    // via that URL. Explicit deletion is on the detail page.
-    setPlots((prev) => prev.filter((p) => p.id !== id));
-  }
-
-  if (cols.length < 2) {
-    return null;
-  }
-
-  return (
-    <section>
-      <div className="flex items-baseline gap-3 mb-3">
-        <h2 className="serif text-[1.2rem] font-semibold text-ink">Plots</h2>
-        <span className="mono text-[11px] text-ink-fade tabular">
-          [{plots.length}]
-        </span>
-        <button
-          onClick={addPlot}
-          className="ml-auto mono text-[11px] uppercase tracking-wider border border-rule h-7 px-2.5 text-ink-soft hover:text-ink hover:border-ink-soft transition-colors"
-        >
-          + add plot
-        </button>
-      </div>
-
-      {plots.length === 0 ? (
-        <div className="border border-rule p-6 text-center text-[13px] text-ink-fade italic">
-          no plots yet —{" "}
-          <button
-            onClick={addPlot}
-            className="not-italic underline decoration-dotted text-ink hover:text-accent"
-          >
-            add one
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <Suspense
-            fallback={
-              <div className="border border-rule h-[306px] flex items-center justify-center text-[12px] text-ink-fade italic col-span-full">
-                loading plot engine…
-              </div>
-            }
-          >
-            {plots.map((cfg) => (
-              <PlotCard
-                key={cfg.id}
-                config={cfg}
-                runs={runs}
-                cols={cols}
-                onChange={(next) => update(cfg.id, next)}
-                onRemove={() => remove(cfg.id)}
-                onSave={() => promote(cfg.id)}
-              />
-            ))}
-          </Suspense>
-        </div>
-      )}
-    </section>
-  );
-}
+// Plots used to live here, scoped per-sweep in localStorage. The pivot moved
+// them to /plots as catalogue artifacts. The Sweep page now surfaces backlinks
+// via <SweepBacklinks>. See plans/plot_interface_pivot.md.
 
 // ─── Header ──────────────────────────────────────────────────────────────────
 

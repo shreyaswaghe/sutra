@@ -61,3 +61,10 @@ export function useNamedPlot(uuid: string) {
     enabled: !!uuid,
   });
 }
+
+export function useSweepNamedPlots(sweepId: number) {
+  return useQuery({
+    queryKey: ["sweep", sweepId, "named-plots"] as const,
+    queryFn: () => api.sweepNamedPlots(sweepId),
+  });
+}

@@ -1,8 +1,9 @@
-import { Link } from "@tanstack/react-router";
-import { lazy, Suspense, useMemo } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { lazy, Suspense, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNamedPlots, useCatalogueSummary } from "@/lib/queries";
 import type { PlotConfig } from "@/lib/plot";
-import type { NamedPlot } from "@/lib/api";
+import { api, type NamedPlot } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 // Lazy load — even small Plotly thumbnails pay the cost.
@@ -13,6 +14,9 @@ const NamedPlotThumb = lazy(() =>
 export function PlotsIndexPage() {
   const { data, isLoading, error } = useNamedPlots();
   const summary = useCatalogueSummary();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const [creating, setCreating] = useState(false);
 
   // All hooks before any early return — React's rules-of-hooks.
   const sweepsById = useMemo(() => {
@@ -22,6 +26,42 @@ export function PlotsIndexPage() {
     }
     return map;
   }, [summary.data]);
+
+  async function onCreate() {
+    if (creating) return;
+    const sweeps = summary.data?.sweeps ?? [];
+    if (sweeps.length === 0) {
+      window.alert("Add a sweep to the catalogue before creating a plot.");
+      return;
+    }
+    setCreating(true);
+    try {
+      // Seed sensible defaults — pick the first sweep with any parameter,
+      // and its first scalar observable for y. Auto-source derivation will
+      // then immediately include every sweep that shares those columns.
+      const seed = sweeps.find((s) => s.parameter_keys.length > 0) ?? sweeps[0];
+      const x = seed.parameter_keys[0] ? `p:${seed.parameter_keys[0]}` : "";
+      let y = "";
+      try {
+        const obs = await api.sweepObservables(seed.id);
+        const firstScalar = obs.find((o) => o.dtype === "scalar");
+        if (firstScalar) y = `o:${firstScalar.name}`;
+      } catch {
+        // best-effort — leave y blank
+      }
+      const config: Partial<PlotConfig> = { x, y, kind: "auto", height: "M" };
+      const created = await api.createNamedPlot({
+        name: "Untitled plot",
+        config: config as Record<string, unknown>,
+      });
+      qc.invalidateQueries({ queryKey: ["named-plots"] });
+      navigate({ to: "/plots/$plotId", params: { plotId: created.uuid } });
+    } catch (e) {
+      window.alert(`Could not create plot: ${e}`);
+    } finally {
+      setCreating(false);
+    }
+  }
 
   if (isLoading) {
     return <div className="eyebrow text-ink-fade py-12">loading plots…</div>;
@@ -41,10 +81,10 @@ export function PlotsIndexPage() {
 
   return (
     <div className="space-y-6">
-      <Masthead nPlots={plots.length} />
+      <Masthead nPlots={plots.length} onCreate={onCreate} creating={creating} />
 
       {plots.length === 0 ? (
-        <EmptyState />
+        <EmptyState onCreate={onCreate} creating={creating} />
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
           {plots.map((p) => (
@@ -58,7 +98,15 @@ export function PlotsIndexPage() {
 
 // ─── Masthead ────────────────────────────────────────────────────────────────
 
-function Masthead({ nPlots }: { nPlots: number }) {
+function Masthead({
+  nPlots,
+  onCreate,
+  creating,
+}: {
+  nPlots: number;
+  onCreate: () => void;
+  creating: boolean;
+}) {
   return (
     <section className="flex items-baseline gap-x-6 gap-y-2 flex-wrap pb-3 border-b border-rule">
       <div className="flex items-baseline gap-3 mr-auto">
@@ -74,19 +122,51 @@ function Masthead({ nPlots }: { nPlots: number }) {
         <span className="uppercase tracking-wider mr-1.5">total</span>
         <span className="text-ink font-medium">{nPlots}</span>
       </span>
+      <button
+        onClick={onCreate}
+        disabled={creating}
+        className={cn(
+          "mono text-[11px] uppercase tracking-wider border h-7 px-2.5 inline-flex items-center leading-none transition-colors",
+          creating
+            ? "border-rule text-ink-fade cursor-wait"
+            : "border-rule text-ink-soft hover:text-ink hover:border-ink-soft",
+        )}
+        title="Create a new named plot"
+      >
+        {creating ? "creating…" : "+ new plot"}
+      </button>
     </section>
   );
 }
 
 // ─── Empty state ─────────────────────────────────────────────────────────────
 
-function EmptyState() {
+function EmptyState({
+  onCreate,
+  creating,
+}: {
+  onCreate: () => void;
+  creating: boolean;
+}) {
   return (
     <section className="py-16 text-center border border-rule">
       <div className="eyebrow text-ink-fade mb-2">no named plots yet</div>
-      <p className="text-ink-soft text-[13.5px]">
-        Type a title on any plot card in a sweep — it'll save here automatically.
+      <p className="text-ink-soft text-[13.5px] mb-4">
+        Plots are catalogue-wide figures. Pick x/y/color columns; runs come
+        from every sweep that has them.
       </p>
+      <button
+        onClick={onCreate}
+        disabled={creating}
+        className={cn(
+          "mono text-[11.5px] uppercase tracking-wider border h-8 px-3 inline-flex items-center transition-colors",
+          creating
+            ? "border-rule text-ink-fade cursor-wait"
+            : "border-ink-soft text-ink hover:text-accent hover:border-accent",
+        )}
+      >
+        {creating ? "creating…" : "+ create the first plot"}
+      </button>
     </section>
   );
 }

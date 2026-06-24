@@ -181,6 +181,7 @@ export interface NamedPlot {
   created_at: string | null;
   updated_at: string | null;
   sources: NamedPlotSource[];
+  excluded_sweep_uuids: string[];
 }
 
 export interface NamedPlotDetail extends NamedPlot {
@@ -188,6 +189,9 @@ export interface NamedPlotDetail extends NamedPlot {
     sweep: Sweep;
     parameter_schema: Record<string, unknown[]>;
   }>;
+  /** Candidate sweeps that match the plot's columns but were explicitly
+   *  muted via config.excluded_sweep_uuids. Click-to-unmute on the detail page. */
+  excluded_detail: Array<{ sweep: Sweep }>;
   runs: Array<RunRow & { sweep_uuid: string }>;
   observables: Observable[];
 }
@@ -331,6 +335,8 @@ export const api = {
     ),
 
   namedPlots: () => jsonFetch<NamedPlot[]>("/api/named-plots"),
+  sweepNamedPlots: (sweepId: number) =>
+    jsonFetch<NamedPlot[]>(`/api/sweeps/${sweepId}/named-plots`),
   namedPlot:  (uuid: string) => jsonFetch<NamedPlotDetail>(`/api/named-plots/${uuid}`),
   createNamedPlot: (body: { name: string; config: Record<string, unknown>; sweep_id?: number | null }) =>
     jsonFetch<NamedPlot>("/api/named-plots", { method: "POST", body: JSON.stringify(body) }),
