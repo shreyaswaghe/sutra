@@ -108,6 +108,10 @@ interface BaseProps {
   /** Forwarded to the underlying Link; useful when the parent wants to keep
    *  its own onClick (e.g. close a modal) alongside navigation. */
   onClick?: (e: React.MouseEvent) => void;
+  /** Default true — Link scrolls the new page to top. Pass false for in-page
+   *  successor navigation (prev/next arrows) so the user keeps their scroll
+   *  position across runs. */
+  resetScroll?: boolean;
 }
 
 export function RunLink({
@@ -116,6 +120,7 @@ export function RunLink({
   className,
   title,
   onClick,
+  resetScroll,
 }: BaseProps & { uuid: string }) {
   const ctx = useContextMenu(runMenuItems(uuid));
   return (
@@ -126,6 +131,7 @@ export function RunLink({
         className={className}
         title={title}
         onClick={onClick}
+        resetScroll={resetScroll}
         {...ctx.triggerProps}
       >
         {children}

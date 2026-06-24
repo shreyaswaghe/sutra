@@ -227,26 +227,9 @@ function Grid({
   // grid's frameIdx so any frame change there sticks when the lightbox closes.
   const [lightboxCell, setLightboxCell] = useState<VisualCell | null>(null);
 
-  // Keyboard arrow nav. Active across both the grid (when no lightbox) and
-  // the lightbox (the lightbox no longer registers its own handler).
-  useEffect(() => {
-    if (!isSet || maxFrames <= 1) return;
-    function onKey(e: KeyboardEvent) {
-      const t = e.target as HTMLElement | null;
-      if (t && /INPUT|TEXTAREA|SELECT/.test(t.tagName)) return;
-      if (e.key === "ArrowLeft" && frameIdx > 0) {
-        setFrameIdx(frameIdx - 1);
-        e.preventDefault();
-      } else if (e.key === "ArrowRight" && frameIdx < maxFrames - 1) {
-        setFrameIdx(frameIdx + 1);
-        e.preventDefault();
-      } else if (e.key === "Escape" && lightboxCell) {
-        setLightboxCell(null);
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [isSet, maxFrames, frameIdx, lightboxCell]);
+  // Arrow-key scrub for the filmstrip lives inside ImageLightbox itself —
+  // active only while the lightbox is open. The grid no longer co-opts
+  // page-level arrow keys.
 
   // Pick the cell with the most frames to populate the filmstrip thumbnails.
   // Every cell contributes the same parameter axis, so this representative

@@ -242,22 +242,9 @@ function Header({
 }
 
 function RunNavWidget({ nav }: { nav: RunNav }) {
-  const navigate = useNavigate();
-  // Keyboard arrows: ← / → step through runs.
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select") return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "ArrowLeft" && nav.prev_uuid) {
-        navigate({ to: "/runs/$runUuid", params: { runUuid: nav.prev_uuid } });
-      } else if (e.key === "ArrowRight" && nav.next_uuid) {
-        navigate({ to: "/runs/$runUuid", params: { runUuid: nav.next_uuid } });
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [nav, navigate]);
+  // Arrow keys are intentionally NOT co-opted for prev/next here — they're
+  // needed for tables, page scroll, and the image lightbox. Use the explicit
+  // ← / → NavArrow buttons in the header instead.
 
   return (
     <span className="inline-flex items-baseline gap-3 normal-case">
@@ -306,6 +293,7 @@ function NavArrow({
       uuid={targetUuid}
       className="mono text-[14px] text-ink hover:text-accent transition-colors leading-none"
       title={title}
+      resetScroll={false}
     >
       {arrow}
     </RunLink>
