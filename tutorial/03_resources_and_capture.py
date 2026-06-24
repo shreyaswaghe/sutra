@@ -48,12 +48,19 @@ def main() -> None:
                                 mime_type="text/yaml")
             run.record("result.size", float(shared_file.stat().st_size))
 
-    # Look at the resource store on disk: only ONE blob exists for the
-    # shared file even though three runs each "have" it.
-    store_dir = CAT_PATH / ".sutra" / "resources"
-    n_blobs = sum(1 for _ in store_dir.rglob("*") if _.is_file())
-    print(f"\nOn disk: {n_blobs} unique file blob(s) for 3 runs × 1 attachment each.")
-    print(f"Stdout captured automatically (capture_output=True). Open any run to read it.")
+    # Verify dedup: the config.yaml's SHA-256 file_hash should appear on
+    # all three runs, but the content-addressed store only holds one copy.
+    from sutra.core.models import Resource
+    from sqlmodel import select
+    with cat._store.session() as s:
+        configs = list(s.exec(
+            select(Resource).where(Resource.resource_type == "config")
+        ))
+    hashes = {r.file_hash for r in configs}
+    print(f"\n{len(configs)} config resources across runs, "
+          f"{len(hashes)} unique blob(s) on disk.")
+    print(f"(Same content → same SHA → store keeps one copy.)")
+    print(f"Stdout captured automatically. Open any run to read its 'stdout' resource.")
 
     shutil.rmtree(tmp)
 
