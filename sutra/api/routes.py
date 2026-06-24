@@ -794,6 +794,20 @@ def catalogue_summary():
 
     sweep_info = []
     sweep_to_studies: dict[int, list[str]] = {}
+    # Count stale observable_values per sweep (via their run's sweep_id) in
+    # one query. Named_plots aren't sweep-scoped so they stay out of the
+    # per-sweep count — they show up only in the masthead pill total.
+    obs_stale_by_sweep: dict[int, int] = {}
+    with _store.session() as s:
+        from sqlmodel import select
+        from ..core.models import ObservableValue, Run
+        rows = s.exec(
+            select(Run.sweep_id, ObservableValue.id)
+            .join(Run, ObservableValue.run_id == Run.id)
+            .where(ObservableValue.is_stale == True)  # noqa: E712
+        ).all()
+        for sweep_id, _vid in rows:
+            obs_stale_by_sweep[sweep_id] = obs_stale_by_sweep.get(sweep_id, 0) + 1
     for sw in sweeps:
         runs = _store.list_runs(sw.id)
         status_counts = Counter(r.status.value for r in runs)
@@ -816,7 +830,7 @@ def catalogue_summary():
             "parameter_keys": list(sw.parameter_schema.keys()),
             "created_at": sw.created_at,
             "n_runs": len(runs),
-            "n_stale": sum(1 for r in runs if r.is_stale),
+            "n_stale": sum(1 for r in runs if r.is_stale) + obs_stale_by_sweep.get(sw.id, 0),
             "status_counts": dict(status_counts),
             "run_timestamps": run_timestamps,
         })
