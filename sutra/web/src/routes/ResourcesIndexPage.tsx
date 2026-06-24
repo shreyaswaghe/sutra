@@ -4,6 +4,11 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type ResourceListRow } from "@/lib/api";
 import { useCatalogueSummary } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import {
+  copyToClipboard,
+  openInNewTab,
+  useContextMenu,
+} from "@/components/ContextMenu";
 
 /** Catalogue-wide resource browser. Filter chips for sweep / study / type;
  *  text query matches name or type substring. State lives in the URL so
@@ -324,73 +329,134 @@ function ResourceTable({ rows }: { rows: ResourceListRow[] }) {
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ resource, run, sweep }) => (
-            <tr
-              key={resource.uuid}
-              className="border-b border-rule last:border-b-0 hover:bg-paper-2/60"
-            >
-              <Td>
-                <Link
-                  to="/resources/$resourceUuid"
-                  params={{ resourceUuid: resource.uuid }}
-                  className="text-ink hover:text-accent transition-colors mono text-[12px]"
-                  title={resource.uuid}
-                >
-                  {resource.name}
-                </Link>
-              </Td>
-              <Td>
-                <span className="mono text-[11.5px] text-ink-soft">
-                  {resource.resource_type}
-                </span>
-              </Td>
-              <Td align="right" mono>
-                {fmtBytes(resource.file_size)}
-              </Td>
-              <Td>
-                {sweep ? (
-                  <Link
-                    to="/sweeps/$sweepUuid"
-                    params={{ sweepUuid: sweep.uuid }}
-                    className="text-ink hover:text-accent transition-colors text-[12px]"
-                  >
-                    {sweep.name}
-                  </Link>
-                ) : (
-                  <span className="text-ink-fade italic">—</span>
-                )}
-              </Td>
-              <Td>
-                {run ? (
-                  <Link
-                    to="/runs/$runUuid"
-                    params={{ runUuid: run.uuid }}
-                    className="mono text-[11.5px] text-ink hover:text-accent transition-colors"
-                    title={run.uuid}
-                  >
-                    {fmtRunParams(run.parameters)}
-                  </Link>
-                ) : (
-                  <span className="text-ink-fade italic">—</span>
-                )}
-              </Td>
-              <Td align="right" mono>
-                {fmtRelativeDate(resource.created_at)}
-              </Td>
-              <Td>
-                <a
-                  href={`/api/resources/${resource.uuid}/download`}
-                  className="mono text-[11px] uppercase tracking-wider text-ink-fade hover:text-accent transition-colors"
-                  download
-                >
-                  download
-                </a>
-              </Td>
-            </tr>
+          {rows.map((row) => (
+            <ResourceRow key={row.resource.uuid} row={row} />
           ))}
         </tbody>
       </table>
     </div>
+  );
+}
+
+function ResourceRow({ row }: { row: ResourceListRow }) {
+  const { resource, run, sweep } = row;
+  const ctx = useContextMenu([
+    {
+      label: "Open resource",
+      icon: "↵",
+      onSelect: () => window.location.assign(`/resources/${resource.uuid}`),
+    },
+    {
+      label: "Open in new tab",
+      icon: "↗",
+      onSelect: () => openInNewTab(`/resources/${resource.uuid}`),
+    },
+    { type: "separator" },
+    {
+      label: "Download bytes",
+      icon: "⤓",
+      onSelect: () =>
+        openInNewTab(`/api/resources/${resource.uuid}/download`),
+    },
+    {
+      label: "Open inline",
+      icon: "↗",
+      onSelect: () =>
+        openInNewTab(`/api/resources/${resource.uuid}/download?inline=true`),
+    },
+    ...(run
+      ? ([
+          { type: "separator" } as const,
+          {
+            label: "Open producing run",
+            icon: "↵",
+            onSelect: () => window.location.assign(`/runs/${run.uuid}`),
+          },
+        ])
+      : []),
+    ...(sweep
+      ? ([
+          {
+            label: "Open sweep",
+            icon: "↵",
+            onSelect: () => window.location.assign(`/sweeps/${sweep.uuid}`),
+          },
+        ])
+      : []),
+    { type: "separator" },
+    {
+      label: "Copy UUID",
+      icon: "⎘",
+      onSelect: () => copyToClipboard(resource.uuid),
+    },
+  ]);
+
+  return (
+    <>
+      <tr
+        {...ctx.triggerProps}
+        className="border-b border-rule last:border-b-0 hover:bg-paper-2/60"
+      >
+        <Td>
+          <Link
+            to="/resources/$resourceUuid"
+            params={{ resourceUuid: resource.uuid }}
+            className="text-ink hover:text-accent transition-colors mono text-[12px]"
+            title={resource.uuid}
+          >
+            {resource.name}
+          </Link>
+        </Td>
+        <Td>
+          <span className="mono text-[11.5px] text-ink-soft">
+            {resource.resource_type}
+          </span>
+        </Td>
+        <Td align="right" mono>
+          {fmtBytes(resource.file_size)}
+        </Td>
+        <Td>
+          {sweep ? (
+            <Link
+              to="/sweeps/$sweepUuid"
+              params={{ sweepUuid: sweep.uuid }}
+              className="text-ink hover:text-accent transition-colors text-[12px]"
+            >
+              {sweep.name}
+            </Link>
+          ) : (
+            <span className="text-ink-fade italic">—</span>
+          )}
+        </Td>
+        <Td>
+          {run ? (
+            <Link
+              to="/runs/$runUuid"
+              params={{ runUuid: run.uuid }}
+              className="mono text-[11.5px] text-ink hover:text-accent transition-colors"
+              title={run.uuid}
+            >
+              {fmtRunParams(run.parameters)}
+            </Link>
+          ) : (
+            <span className="text-ink-fade italic">—</span>
+          )}
+        </Td>
+        <Td align="right" mono>
+          {fmtRelativeDate(resource.created_at)}
+        </Td>
+        <Td>
+          <a
+            href={`/api/resources/${resource.uuid}/download`}
+            className="mono text-[11px] uppercase tracking-wider text-ink-fade hover:text-accent transition-colors"
+            download
+          >
+            download
+          </a>
+        </Td>
+      </tr>
+      {ctx.menu}
+    </>
   );
 }
 

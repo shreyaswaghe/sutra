@@ -6,6 +6,7 @@ import { CopyButton } from "@/components/CopyButton";
 import type { ArtifactEdgeRow, ArtifactKind, LineageEdge, Resource, Run, RunNav, RunValue, Study, Sweep } from "@/lib/api";
 import { fmtNumber } from "@/lib/notation";
 import { cn } from "@/lib/utils";
+import { PlotLink, ResourceLink, RunLink, SweepLink } from "@/components/ArtifactLink";
 
 // Lazy — Plotly is heavy and only matters when the run actually has arrays.
 const ArrayCard = lazy(() =>
@@ -169,13 +170,12 @@ function Header({
       <div className="flex items-baseline gap-2 eyebrow flex-wrap">
         <Link to="/" className="hover:text-accent transition-colors">sweeps</Link>
         <span className="text-ink-fade">/</span>
-        <Link
-          to="/sweeps/$sweepUuid"
-          params={{ sweepUuid: sweep.uuid }}
+        <SweepLink
+          uuid={sweep.uuid}
           className="hover:text-accent transition-colors"
         >
           {sweep.name}
-        </Link>
+        </SweepLink>
         <CopyButton
           text={sweep.uuid}
           label="sweep UUID"
@@ -301,14 +301,13 @@ function NavArrow({
     );
   }
   return (
-    <Link
-      to="/runs/$runUuid"
-      params={{ runUuid: targetUuid }}
+    <RunLink
+      uuid={targetUuid}
       className="mono text-[14px] text-ink hover:text-accent transition-colors leading-none"
       title={title}
     >
       {arrow}
-    </Link>
+    </RunLink>
   );
 }
 
@@ -549,14 +548,13 @@ function ResourcesTable({ resources }: { resources: Resource[] }) {
           {resources.map((r) => (
             <tr key={r.uuid} className="border-b border-rule last:border-b-0">
               <td className="px-3 py-1.5 mono text-[12px] text-ink">
-                <Link
-                  to="/resources/$resourceUuid"
-                  params={{ resourceUuid: r.uuid }}
+                <ResourceLink
+                  uuid={r.uuid}
                   className="hover:text-accent transition-colors"
                   title={r.uuid}
                 >
                   {r.name}
-                </Link>
+                </ResourceLink>
               </td>
               <td className="px-3 py-1.5 mono text-[11.5px] text-ink-soft">
                 {r.resource_type}
@@ -768,13 +766,11 @@ function LineageWalkRow({ edge }: { edge: LineageEdge }) {
   );
   const linked =
     edge.uuid && edge.kind === "run" ? (
-      <Link to="/runs/$runUuid" params={{ runUuid: edge.uuid }}>{inner}</Link>
+      <RunLink uuid={edge.uuid}>{inner}</RunLink>
     ) : edge.uuid && edge.kind === "resource" ? (
-      <Link to="/resources/$resourceUuid" params={{ resourceUuid: edge.uuid }}>
-        {inner}
-      </Link>
+      <ResourceLink uuid={edge.uuid}>{inner}</ResourceLink>
     ) : edge.uuid && edge.kind === "named_plot" ? (
-      <Link to="/plots/$plotId" params={{ plotId: edge.uuid }}>{inner}</Link>
+      <PlotLink uuid={edge.uuid}>{inner}</PlotLink>
     ) : (
       inner
     );
@@ -875,20 +871,11 @@ function LineageRowItem({ row }: { row: LineageRow }) {
   // linking to. Observable values share the run; runs have their own page.
   const linked =
     row.otherUuid && row.otherKind === "named_plot" ? (
-      <Link to="/plots/$plotId" params={{ plotId: row.otherUuid }}>
-        {inner}
-      </Link>
+      <PlotLink uuid={row.otherUuid}>{inner}</PlotLink>
     ) : row.otherUuid && row.otherKind === "run" ? (
-      <Link to="/runs/$runUuid" params={{ runUuid: row.otherUuid }}>
-        {inner}
-      </Link>
+      <RunLink uuid={row.otherUuid}>{inner}</RunLink>
     ) : row.otherUuid && row.otherKind === "resource" ? (
-      <Link
-        to="/resources/$resourceUuid"
-        params={{ resourceUuid: row.otherUuid }}
-      >
-        {inner}
-      </Link>
+      <ResourceLink uuid={row.otherUuid}>{inner}</ResourceLink>
     ) : (
       inner
     );

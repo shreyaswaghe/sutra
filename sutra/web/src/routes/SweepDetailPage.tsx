@@ -6,6 +6,11 @@ import { StatusDot } from "@/components/StatusDot";
 import { CopyButton } from "@/components/CopyButton";
 import { SweepBacklinks } from "@/components/SweepBacklinks";
 import { VisualComparisonGrid } from "@/components/VisualComparisonGrid";
+import {
+  copyToClipboard,
+  openInNewTab,
+  useContextMenu,
+} from "@/components/ContextMenu";
 
 // Plotly is heavy — only fetch the array-overlay chunk on sweep pages that
 // actually have array_1d observables.
@@ -390,8 +395,6 @@ function RunsTable({
     return rows;
   }, [filtered, sort]);
 
-  const navigate = useNavigate();
-
   // Per-column [min, max] for the inline value bars. Computed over the
   // *filtered* set so bars track the visible distribution.
   const ranges = useMemo(() => {
@@ -548,68 +551,116 @@ function RunsTable({
                 </td>
               </tr>
             )}
-            {sorted.map((r) => {
-              const onRowClick = (e: React.MouseEvent) => {
-                // Don't hijack clicks that landed on a link/button inside the row.
-                const target = e.target as HTMLElement;
-                if (target.closest("a, button")) return;
-                if (e.metaKey || e.ctrlKey) {
-                  window.open(`/runs/${r.uuid}`, "_blank");
-                } else {
-                  navigate({ to: "/runs/$runUuid", params: { runUuid: r.uuid } });
-                }
-              };
-              return (
-                <tr
-                  key={r.id}
-                  onClick={onRowClick}
-                  className={cn(
-                    "border-b border-rule cursor-pointer",
-                    "hover:bg-paper-2/60 transition-colors",
-                    r.is_stale && "bg-accent-tint/30",
-                  )}
-                >
-                  <td className="px-3 text-center text-ink-fade">
-                    {r.bookmarked ? (
-                      <span className="text-accent">★</span>
-                    ) : (
-                      <span className="opacity-40">·</span>
-                    )}
-                  </td>
-                  <td className="pl-3 pr-6 py-1.5">
-                    <Link
-                      to="/runs/$runUuid"
-                      params={{ runUuid: r.uuid }}
-                      className="text-ink hover:text-accent transition-colors"
-                      title={r.uuid}
-                    >
-                      {r.uuid.slice(0, 16)}…
-                    </Link>
-                  </td>
-                  <td className="px-3 py-1.5">
-                    <StatusDot status={r.status} />
-                  </td>
-                  {paramKeys.map((p) => (
-                    <ValueCell
-                      key={p}
-                      value={r.parameters[p]}
-                      range={ranges[`p:${p}`]}
-                    />
-                  ))}
-                  {scalarObs.map((o) => (
-                    <ValueCell
-                      key={o.id}
-                      value={r.scalars[o.name]}
-                      range={ranges[`o:${o.name}`]}
-                    />
-                  ))}
-                </tr>
-              );
-            })}
+            {sorted.map((r) => (
+              <RunRow
+                key={r.id}
+                run={r}
+                paramKeys={paramKeys}
+                scalarObs={scalarObs}
+                ranges={ranges}
+              />
+            ))}
           </tbody>
         </table>
       </div>
     </section>
+  );
+}
+
+/** One row of the runs table. Owns its own click + right-click affordances:
+ *  primary click navigates to /runs/$uuid (cmd / ctrl opens in new tab); the
+ *  context menu offers the same plus copy-uuid + a direct lineage link. */
+function RunRow({
+  run,
+  paramKeys,
+  scalarObs,
+  ranges,
+}: {
+  run: RunRow;
+  paramKeys: string[];
+  scalarObs: Observable[];
+  ranges: Record<string, { min: number; max: number }>;
+}) {
+  const navigate = useNavigate();
+  const ctx = useContextMenu([
+    {
+      label: "Open run",
+      icon: "↵",
+      onSelect: () =>
+        navigate({ to: "/runs/$runUuid", params: { runUuid: run.uuid } }),
+    },
+    {
+      label: "Open in new tab",
+      icon: "↗",
+      onSelect: () => openInNewTab(`/runs/${run.uuid}`),
+      shortcut: "⌘-click",
+    },
+    { type: "separator" },
+    {
+      label: "Copy UUID",
+      icon: "⎘",
+      onSelect: () => copyToClipboard(run.uuid),
+    },
+  ]);
+
+  const onRowClick = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest("a, button")) return;
+    if (e.metaKey || e.ctrlKey) {
+      openInNewTab(`/runs/${run.uuid}`);
+    } else {
+      navigate({ to: "/runs/$runUuid", params: { runUuid: run.uuid } });
+    }
+  };
+
+  return (
+    <>
+      <tr
+        onClick={onRowClick}
+        {...ctx.triggerProps}
+        className={cn(
+          "border-b border-rule cursor-pointer",
+          "hover:bg-paper-2/60 transition-colors",
+          run.is_stale && "bg-accent-tint/30",
+        )}
+      >
+        <td className="px-3 text-center text-ink-fade">
+          {run.bookmarked ? (
+            <span className="text-accent">★</span>
+          ) : (
+            <span className="opacity-40">·</span>
+          )}
+        </td>
+        <td className="pl-3 pr-6 py-1.5">
+          <Link
+            to="/runs/$runUuid"
+            params={{ runUuid: run.uuid }}
+            className="text-ink hover:text-accent transition-colors"
+            title={run.uuid}
+          >
+            {run.uuid.slice(0, 16)}…
+          </Link>
+        </td>
+        <td className="px-3 py-1.5">
+          <StatusDot status={run.status} />
+        </td>
+        {paramKeys.map((p) => (
+          <ValueCell
+            key={p}
+            value={run.parameters[p]}
+            range={ranges[`p:${p}`]}
+          />
+        ))}
+        {scalarObs.map((o) => (
+          <ValueCell
+            key={o.id}
+            value={run.scalars[o.name]}
+            range={ranges[`o:${o.name}`]}
+          />
+        ))}
+      </tr>
+      {ctx.menu}
+    </>
   );
 }
 

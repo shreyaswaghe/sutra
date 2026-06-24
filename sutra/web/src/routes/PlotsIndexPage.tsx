@@ -1,4 +1,5 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
+import { PlotLink } from "@/components/ArtifactLink";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNamedPlots, useCatalogueSummary } from "@/lib/queries";
@@ -204,9 +205,8 @@ function PlotIndexCard({
     .filter(Boolean);
 
   return (
-    <Link
-      to="/plots/$plotId"
-      params={{ plotId: plot.uuid }}
+    <PlotLink
+      uuid={plot.uuid}
       className={cn(
         "block border border-rule bg-paper hover:border-ink-soft transition-colors group",
       )}
@@ -255,7 +255,7 @@ function PlotIndexCard({
           </div>
         )}
       </div>
-    </Link>
+    </PlotLink>
   );
 }
 

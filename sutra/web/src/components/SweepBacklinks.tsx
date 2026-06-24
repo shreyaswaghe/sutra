@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { lazy, Suspense } from "react";
 import { useSweepNamedPlots } from "@/lib/queries";
 import type { NamedPlot } from "@/lib/api";
+import { PlotLink } from "@/components/ArtifactLink";
 
 const NamedPlotThumb = lazy(() =>
   import("@/components/NamedPlotThumb").then((m) => ({ default: m.NamedPlotThumb })),
@@ -80,9 +81,8 @@ function SectionHeader({ count }: { count: number | null }) {
 
 function BacklinkCard({ plot }: { plot: NamedPlot }) {
   return (
-    <Link
-      to="/plots/$plotId"
-      params={{ plotId: plot.uuid }}
+    <PlotLink
+      uuid={plot.uuid}
       className="block border border-rule bg-paper hover:border-ink-soft transition-colors group"
       title={plot.name}
     >
@@ -112,6 +112,6 @@ function BacklinkCard({ plot }: { plot: NamedPlot }) {
           {plot.uuid}
         </div>
       </div>
-    </Link>
+    </PlotLink>
   );
 }

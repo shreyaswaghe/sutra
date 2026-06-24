@@ -3,6 +3,7 @@ import { useResourceDetail } from "@/lib/queries";
 import { CopyButton } from "@/components/CopyButton";
 import type { ArtifactEdgeRow, ArtifactKind } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { PlotLink, ResourceLink, RunLink } from "@/components/ArtifactLink";
 
 /**
  * Resource Detail page.
@@ -136,13 +137,12 @@ function Header({
           sha256:{fileHash.slice(0, 12)}…
         </span>
         {producingRunUuid && (
-          <Link
-            to="/runs/$runUuid"
-            params={{ runUuid: producingRunUuid }}
+          <RunLink
+            uuid={producingRunUuid}
             className="mono text-[11px] uppercase tracking-wider text-ink-fade hover:text-accent transition-colors"
           >
             ↑ producing run
-          </Link>
+          </RunLink>
         )}
         <a
           href={`/api/resources/${resourceUuid}/download`}
@@ -315,20 +315,11 @@ function EdgeRow({ edge }: { edge: ArtifactEdgeRow }) {
   );
   const linked =
     edge.other_uuid && edge.other_kind === "run" ? (
-      <Link to="/runs/$runUuid" params={{ runUuid: edge.other_uuid }}>
-        {inner}
-      </Link>
+      <RunLink uuid={edge.other_uuid}>{inner}</RunLink>
     ) : edge.other_uuid && edge.other_kind === "named_plot" ? (
-      <Link to="/plots/$plotId" params={{ plotId: edge.other_uuid }}>
-        {inner}
-      </Link>
+      <PlotLink uuid={edge.other_uuid}>{inner}</PlotLink>
     ) : edge.other_uuid && edge.other_kind === "resource" ? (
-      <Link
-        to="/resources/$resourceUuid"
-        params={{ resourceUuid: edge.other_uuid }}
-      >
-        {inner}
-      </Link>
+      <ResourceLink uuid={edge.other_uuid}>{inner}</ResourceLink>
     ) : (
       inner
     );

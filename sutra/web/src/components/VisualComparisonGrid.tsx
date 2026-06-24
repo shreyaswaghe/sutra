@@ -1,4 +1,5 @@
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { RunLink } from "@/components/ArtifactLink";
 import { useEffect, useMemo, useState } from "react";
 import { useSweepVisuals } from "@/lib/queries";
 import type { Observable, VisualCell } from "@/lib/api";
@@ -688,13 +689,12 @@ function Lightbox({
               .map(([k, v]) => `${k}=${v}`)
               .join(" · ")}
           </span>
-          <Link
-            to="/runs/$runUuid"
-            params={{ runUuid: cell.run_uuid }}
+          <RunLink
+            uuid={cell.run_uuid}
             className="mono text-[10.5px] uppercase tracking-wider text-ink-fade hover:text-accent transition-colors"
           >
             open run ↗
-          </Link>
+          </RunLink>
           <button
             onClick={onClose}
             className="ml-auto mono text-[12px] text-ink-fade hover:text-accent"

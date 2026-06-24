@@ -6,6 +6,7 @@ import { CopyButton } from "@/components/CopyButton";
 import { buildColumnOptions, type PlotConfig } from "@/lib/plot";
 import { api, type NamedPlotDetail } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { SweepLink } from "@/components/ArtifactLink";
 
 const PlotCard = lazy(() =>
   import("@/components/PlotCard").then((m) => ({ default: m.PlotCard })),
@@ -369,9 +370,8 @@ function SourceRow({
       )}
     >
       <Checkbox checked={inPool} onChange={onToggle} />
-      <Link
-        to="/sweeps/$sweepUuid"
-        params={{ sweepUuid }}
+      <SweepLink
+        uuid={sweepUuid}
         className={cn(
           "serif text-[14px] font-medium transition-colors",
           inPool
@@ -382,7 +382,7 @@ function SourceRow({
         )}
       >
         {sweepName}
-      </Link>
+      </SweepLink>
       <span className="mono text-[10.5px] text-ink-fade tabular truncate">
         {sweepUuid}
       </span>

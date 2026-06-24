@@ -1,6 +1,8 @@
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { useCatalogueSummary } from "@/lib/queries";
+import { useContextMenu } from "@/components/ContextMenu";
+import { sweepMenuItems } from "@/components/ArtifactLink";
 import { StatusBar } from "@/components/StatusBar";
 import { ActivitySpark } from "@/components/ActivitySpark";
 import type { CatalogueSummary } from "@/lib/api";
@@ -600,8 +602,13 @@ function SweepTableRow({
   showStudiesCol?: boolean;
 }) {
   const staleN = 0; // sweep-level stale aggregation not yet exposed
+  const ctx = useContextMenu(sweepMenuItems(sweep.uuid));
   return (
-    <tr className="border-b border-rule hover:bg-paper-2/60 transition-colors group">
+    <>
+    <tr
+      {...ctx.triggerProps}
+      className="border-b border-rule hover:bg-paper-2/60 transition-colors group"
+    >
       <td className="px-2 text-center text-ink-fade/50">{indent ? "↳" : "·"}</td>
       <td className="pl-2 pr-4 py-1.5">
         <Link
@@ -665,6 +672,8 @@ function SweepTableRow({
         )}
       </td>
     </tr>
+    {ctx.menu}
+    </>
   );
 }
 
