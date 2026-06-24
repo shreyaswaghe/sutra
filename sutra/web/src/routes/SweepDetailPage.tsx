@@ -1,10 +1,9 @@
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useSweepDetail } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
 import { StatusDot } from "@/components/StatusDot";
 import { CopyButton } from "@/components/CopyButton";
-import { useNavigate as useNavigateRouter, useSearch } from "@tanstack/react-router";
 import { SweepBacklinks } from "@/components/SweepBacklinks";
 import { VisualComparisonGrid } from "@/components/VisualComparisonGrid";
 import {
@@ -346,7 +345,7 @@ function RunsTable({
   // Density + per-column visibility persist via URL so reloads + shared links
   // restore the same column set + row height.
   const urlSearch = useSearch({ from: "/sweeps/$sweepUuid" });
-  const navUrl = useNavigateRouter({ from: "/sweeps/$sweepUuid" });
+  const navUrl = useNavigate({ from: "/sweeps/$sweepUuid" });
   const density: TableDensity = urlSearch.density ?? "compact";
   const hidden = useMemo(() => new Set(urlSearch.hide ?? []), [urlSearch.hide]);
   const setDensity = (d: TableDensity) =>
