@@ -16,6 +16,13 @@ export interface ColumnOption {
 
 export type PlotKind = "scatter" | "line" | "heatmap" | "auto";
 
+export type AggregationMode =
+  | "none"
+  | "mean"
+  | "median"
+  | "mean_band"
+  | "median_band";
+
 export interface PlotConfig {
   id: string;
   x: string;        // column key
@@ -25,6 +32,16 @@ export interface PlotConfig {
   /** Optional third column. Drives marker color, or for heatmaps the cell value.
    *  Ignored when extraYs is non-empty (palette takes priority). */
   color?: string | null;
+  /** Categorical column whose distinct values split runs into separate traces.
+   *  Each group gets its own palette color and legend entry. Mutually
+   *  exclusive with `color` (continuous shading): if both are set, groupBy wins. */
+  groupBy?: string | null;
+  /** Collapse points sharing the same x within each trace.
+   *  - "none":        every run is its own point (default)
+   *  - "mean"/"median": single line through the central tendency
+   *  - "mean_band":   mean ± 1 std-dev shaded band
+   *  - "median_band": median + IQR (p25–p75) shaded band */
+  aggregation?: AggregationMode;
   kind: PlotKind;
   title?: string;
   /** Logarithmic axis scales. Default linear. */
@@ -85,6 +102,95 @@ export function getValue(run: RunRow, colKey: string): number | null {
     return typeof v === "number" && Number.isFinite(v) ? v : null;
   }
   return null;
+}
+
+/** Resolve a column key → a categorical key, used to bucket runs into traces.
+ *  Strings and numbers are both legal group keys; numbers are formatted with
+ *  Number.prototype.toString so 10000 and 1e4 collapse to the same bucket. */
+function getCategoricalKey(run: RunRow, colKey: string): string | null {
+  if (colKey.startsWith("p:")) {
+    const v = run.parameters[colKey.slice(2)];
+    if (v === null || v === undefined) return null;
+    if (typeof v === "number") return Number.isFinite(v) ? String(v) : null;
+    if (typeof v === "boolean") return v ? "true" : "false";
+    return String(v);
+  }
+  if (colKey.startsWith("o:")) {
+    const v = run.scalars[colKey.slice(2)];
+    return v !== undefined && Number.isFinite(v) ? String(v) : null;
+  }
+  return null;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const c = hex.replace("#", "");
+  const r = parseInt(c.slice(0, 2), 16);
+  const g = parseInt(c.slice(2, 4), 16);
+  const b = parseInt(c.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+interface AggregatedSeries {
+  xs: number[];
+  ys: number[];        // central tendency (mean or median)
+  lo?: number[];       // lower band edge (mean−sd or p25)
+  hi?: number[];       // upper band edge (mean+sd or p75)
+  n: number[];         // sample count per x bucket
+}
+
+/** Bucket points by x and compute the central tendency + optional spread. */
+function aggregateSeries(
+  xs: number[],
+  ys: number[],
+  mode: AggregationMode,
+): AggregatedSeries {
+  const buckets = new Map<number, number[]>();
+  for (let i = 0; i < xs.length; i++) {
+    const arr = buckets.get(xs[i]) ?? [];
+    arr.push(ys[i]);
+    buckets.set(xs[i], arr);
+  }
+  const sorted = [...buckets.entries()].sort((a, b) => a[0] - b[0]);
+  const out: AggregatedSeries = { xs: [], ys: [], n: [] };
+  const withBand = mode === "mean_band" || mode === "median_band";
+  if (withBand) { out.lo = []; out.hi = []; }
+  for (const [x, vals] of sorted) {
+    vals.sort((a, b) => a - b);
+    const n = vals.length;
+    out.xs.push(x);
+    out.n.push(n);
+    if (mode === "mean" || mode === "mean_band") {
+      const mean = vals.reduce((s, v) => s + v, 0) / n;
+      out.ys.push(mean);
+      if (mode === "mean_band") {
+        // Population sd; n=1 → 0 band, which renders as no visible spread.
+        const variance = n > 1
+          ? vals.reduce((s, v) => s + (v - mean) ** 2, 0) / n
+          : 0;
+        const sd = Math.sqrt(variance);
+        out.lo!.push(mean - sd);
+        out.hi!.push(mean + sd);
+      }
+    } else {
+      // median / median_band — both use the median as the central line.
+      const median = n % 2
+        ? vals[(n - 1) >> 1]
+        : (vals[n / 2 - 1] + vals[n / 2]) / 2;
+      out.ys.push(median);
+      if (mode === "median_band") {
+        const q = (p: number) => {
+          const pos = (n - 1) * p;
+          const lo = Math.floor(pos);
+          const hi = Math.ceil(pos);
+          if (lo === hi) return vals[lo];
+          return vals[lo] + (vals[hi] - vals[lo]) * (pos - lo);
+        };
+        out.lo!.push(q(0.25));
+        out.hi!.push(q(0.75));
+      }
+    }
+  }
+  return out;
 }
 
 /** Decide whether to draw markers, lines, or both based on the config + data
@@ -191,84 +297,187 @@ export function buildFigure(
 
   const allYs = [cfg.y, ...(cfg.extraYs ?? [])].filter(Boolean);
   const isMultiY = allYs.length > 1;
-  // Color-by is ignored when multi-Y is in use — the palette dimension wins.
-  const colorActive = !isMultiY && !!cfg.color;
+  const groupKey = cfg.groupBy && cols[cfg.groupBy] ? cfg.groupBy : null;
+  const grouped = !!groupKey;
+  // Color-by is ignored when multi-Y *or* groupBy is in use — both consume
+  // the categorical color dimension that continuous color-shading would need.
+  const colorActive = !isMultiY && !grouped && !!cfg.color;
+  const aggMode = cfg.aggregation ?? "none";
+  const aggregating = aggMode !== "none";
+  const withBand = aggMode === "mean_band" || aggMode === "median_band";
+  // Stash group→color so the same group keeps its color across y series.
+  const groupColors = new Map<string, string>();
+  const groupOrder: string[] = [];
 
   let totalPoints = 0;
   const data: unknown[] = [];
 
-  allYs.forEach((yKey, idx) => {
+  // Plotly dash style per y-series index — used to keep multi-Y readable
+  // when group colors already occupy the categorical channel.
+  const DASH_BY_Y_IDX = ["solid", "dash", "dot", "dashdot", "longdash"];
+
+  allYs.forEach((yKey, yIdx) => {
     const yColTrace = cols[yKey];
-    const xs: number[] = [];
-    const ys: number[] = [];
-    const cs: number[] = [];
-    const customdata: string[] = [];
+
+    // Collect per-run points first.
+    interface P { x: number; y: number; c: number; uuid: string; g: string }
+    const points: P[] = [];
     for (const r of runs) {
       const x = getValue(r, cfg.x);
       const y = getValue(r, yKey);
       if (x === null || y === null) continue;
-      xs.push(x);
-      ys.push(y);
-      customdata.push(r.uuid);
+      const g = grouped && groupKey ? getCategoricalKey(r, groupKey) ?? "—" : "";
+      let c = NaN;
       if (colorActive && cfg.color) {
-        const c = getValue(r, cfg.color);
-        cs.push(c ?? NaN);
+        const cv = getValue(r, cfg.color);
+        if (cv !== null) c = cv;
       }
-    }
-    const sortIdx = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
-    const sortedX = sortIdx.map((i) => xs[i]);
-    const sortedY = sortIdx.map((i) => ys[i]);
-    const sortedCd = sortIdx.map((i) => customdata[i]);
-    const sortedC = colorActive ? sortIdx.map((i) => cs[i]) : null;
-
-    const mode = inferMode(cfg, sortedX);
-    const traceColor = TRACE_PALETTE[idx % TRACE_PALETTE.length];
-
-    const marker: Record<string, unknown> = {
-      size: 8,
-      line: { width: 0.5, color: theme.ink },
-    };
-    if (sortedC) {
-      marker.color = sortedC;
-      marker.colorscale = "Viridis";
-      marker.showscale = true;
-      marker.colorbar = {
-        title: {
-          text: axisLabel(cCol),
-          side: "right",
-          font: { size: 11, color: theme.ink },
-        },
-        tickfont: { color: theme.inkSoft },
-        thickness: 8,
-        outlinecolor: theme.rule,
-        outlinewidth: 1,
-        x: 1.0,
-        xanchor: "left",
-        len: 0.9,
-      };
-    } else {
-      marker.color = traceColor;
+      points.push({ x, y, c, uuid: r.uuid, g });
     }
 
-    const hovertemplate =
-      `<b>${yColTrace?.label ?? "y"}</b>: %{y}<br>` +
-      `<b>${xCol?.label ?? "x"}</b>: %{x}<br>` +
-      (sortedC ? `<b>${cCol?.label ?? "c"}</b>: %{marker.color}<br>` : "") +
-      `<span style="font-family:monospace;font-size:11px">%{customdata}</span>` +
-      `<extra></extra>`;
-
-    data.push({
-      x: sortedX,
-      y: sortedY,
-      mode,
-      type: "scatter" as const,
-      name: yColTrace?.label ?? yKey,
-      customdata: sortedCd,
-      hovertemplate,
-      marker,
-      line: { color: traceColor, width: 1.5 },
+    // Split into groups (one bucket when not grouping).
+    const buckets = new Map<string, P[]>();
+    for (const p of points) {
+      const arr = buckets.get(p.g) ?? [];
+      arr.push(p);
+      buckets.set(p.g, arr);
+    }
+    // Stable group ordering: numeric ascending when all keys parse as numbers,
+    // otherwise lexicographic. Cached across y series.
+    const orderedGroupKeys = [...buckets.keys()].sort((a, b) => {
+      const na = Number(a); const nb = Number(b);
+      if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+      return a.localeCompare(b);
     });
-    totalPoints += sortedX.length;
+
+    orderedGroupKeys.forEach((gKey) => {
+      const ps = buckets.get(gKey)!;
+      // Sort by x so lines connect left-to-right.
+      ps.sort((a, b) => a.x - b.x);
+      const xs = ps.map((p) => p.x);
+      const ys = ps.map((p) => p.y);
+      const cs = colorActive ? ps.map((p) => p.c) : null;
+      const customdata = ps.map((p) => p.uuid);
+
+      // Assign palette: grouped → by group key; ungrouped → by y idx.
+      let traceColor: string;
+      if (grouped) {
+        if (!groupColors.has(gKey)) {
+          const idx = groupColors.size % TRACE_PALETTE.length;
+          groupColors.set(gKey, TRACE_PALETTE[idx]);
+          groupOrder.push(gKey);
+        }
+        traceColor = groupColors.get(gKey)!;
+      } else {
+        traceColor = TRACE_PALETTE[yIdx % TRACE_PALETTE.length];
+      }
+      // Dash distinguishes y series when groups already own color.
+      const dashStyle = grouped && isMultiY
+        ? DASH_BY_Y_IDX[yIdx % DASH_BY_Y_IDX.length]
+        : "solid";
+
+      // Trace name
+      const gLabel = cols[groupKey ?? ""]?.label ?? "";
+      const traceName = grouped
+        ? (isMultiY
+            ? `${yColTrace?.label ?? yKey} · ${gLabel}=${gKey}`
+            : `${gLabel}=${gKey}`)
+        : (yColTrace?.label ?? yKey);
+
+      const marker: Record<string, unknown> = {
+        size: 8,
+        line: { width: 0.5, color: theme.ink },
+      };
+      if (cs) {
+        marker.color = cs;
+        marker.colorscale = "Viridis";
+        marker.showscale = true;
+        marker.colorbar = {
+          title: {
+            text: axisLabel(cCol),
+            side: "right",
+            font: { size: 11, color: theme.ink },
+          },
+          tickfont: { color: theme.inkSoft },
+          thickness: 8,
+          outlinecolor: theme.rule,
+          outlinewidth: 1,
+          x: 1.0,
+          xanchor: "left",
+          len: 0.9,
+        };
+      } else {
+        marker.color = traceColor;
+      }
+
+      const hovertemplate =
+        `<b>${yColTrace?.label ?? "y"}</b>: %{y}<br>` +
+        `<b>${xCol?.label ?? "x"}</b>: %{x}<br>` +
+        (grouped ? `<b>${gLabel}</b>: ${gKey}<br>` : "") +
+        (cs ? `<b>${cCol?.label ?? "c"}</b>: %{marker.color}<br>` : "") +
+        `<span style="font-family:monospace;font-size:11px">%{customdata}</span>` +
+        `<extra></extra>`;
+
+      if (aggregating) {
+        const agg = aggregateSeries(xs, ys, aggMode);
+        // Band traces first (lo, then hi with fill="tonexty") so the line
+        // draws on top.
+        if (withBand && agg.lo && agg.hi) {
+          data.push({
+            x: agg.xs, y: agg.lo,
+            type: "scatter" as const,
+            mode: "lines",
+            line: { color: "rgba(0,0,0,0)", width: 0 },
+            showlegend: false,
+            hoverinfo: "skip",
+          });
+          data.push({
+            x: agg.xs, y: agg.hi,
+            type: "scatter" as const,
+            mode: "lines",
+            line: { color: "rgba(0,0,0,0)", width: 0 },
+            fill: "tonexty",
+            fillcolor: hexToRgba(traceColor, 0.18),
+            showlegend: false,
+            hoverinfo: "skip",
+          });
+        }
+        // Central line. Markers only when buckets are sparse — keeps clean
+        // lines through dense grids but still reads when there are <8 points.
+        const showMarkers = agg.xs.length <= 8;
+        data.push({
+          x: agg.xs,
+          y: agg.ys,
+          type: "scatter" as const,
+          mode: showMarkers ? "lines+markers" : "lines",
+          name: traceName,
+          line: { color: traceColor, width: 1.8, dash: dashStyle },
+          marker: { size: 7, color: traceColor, line: { width: 0.5, color: theme.ink } },
+          customdata: agg.n,
+          hovertemplate:
+            `<b>${yColTrace?.label ?? "y"}</b>: %{y}<br>` +
+            `<b>${xCol?.label ?? "x"}</b>: %{x}<br>` +
+            (grouped ? `<b>${gLabel}</b>: ${gKey}<br>` : "") +
+            `<b>n</b>: %{customdata}` +
+            `<extra></extra>`,
+        });
+        totalPoints += xs.length;
+      } else {
+        const mode = inferMode(cfg, xs);
+        data.push({
+          x: xs,
+          y: ys,
+          mode,
+          type: "scatter" as const,
+          name: traceName,
+          customdata,
+          hovertemplate,
+          marker,
+          line: { color: traceColor, width: 1.5, dash: dashStyle },
+        });
+        totalPoints += xs.length;
+      }
+    });
   });
 
   // Y-axis label: single trace → its column label; multi-Y → blank (legend conveys it).
@@ -277,7 +486,9 @@ export function buildFigure(
   if (colorActive) {
     (layout as { margin: { r: number } }).margin.r = 64;
   }
-  if (isMultiY) {
+  // Legend visible whenever we have more than one trace — multi-Y or grouped.
+  const showLegend = isMultiY || grouped;
+  if (showLegend) {
     (layout as { showlegend: boolean }).showlegend = true;
     // Sit the legend below the plot so it never occludes data. Pinned bottom-
     // center, horizontal, with extra margin.b to make room.

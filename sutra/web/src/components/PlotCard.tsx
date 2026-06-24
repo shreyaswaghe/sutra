@@ -6,6 +6,7 @@ import {
   buildFigure,
   filterRuns,
   parseFilter,
+  type AggregationMode,
   type ColumnOption,
   type PlotConfig,
   type PlotKind,
@@ -216,6 +217,24 @@ export function PlotCard({
             active={filterActive}
           />
         </div>
+        {/* Row 3 — group + aggregation. Heatmap already aggregates per cell, so
+            these controls are meaningless there and stay hidden. */}
+        {config.kind !== "heatmap" && (
+          <div className="flex items-center gap-3 mt-1.5">
+            <AxisSelect
+              label="group"
+              value={config.groupBy ?? ""}
+              options={cols}
+              allowNone
+              noneLabel="—"
+              onChange={(g) => onChange({ ...config, groupBy: g || null })}
+            />
+            <AggregationSelect
+              value={config.aggregation ?? "none"}
+              onChange={(a) => onChange({ ...config, aggregation: a })}
+            />
+          </div>
+        )}
       </header>
       <div style={{ height }}>
         {figure.nPoints === 0 ? (
@@ -502,6 +521,46 @@ function FilterInput({
         </div>
       )}
     </div>
+  );
+}
+
+const AGG_OPTIONS: { value: AggregationMode; label: string; title: string }[] = [
+  { value: "none",        label: "raw",   title: "Every run is its own point (no aggregation)" },
+  { value: "mean",        label: "μ",     title: "Mean of runs at each x" },
+  { value: "median",      label: "med",   title: "Median of runs at each x" },
+  { value: "mean_band",   label: "μ±σ",   title: "Mean line ± one standard deviation band" },
+  { value: "median_band", label: "med±IQR", title: "Median line + interquartile (p25–p75) band" },
+];
+
+function AggregationSelect({
+  value,
+  onChange,
+}: {
+  value: AggregationMode;
+  onChange: (v: AggregationMode) => void;
+}) {
+  return (
+    <span className="inline-flex items-baseline gap-1.5 mono text-[10.5px] leading-none">
+      <span className="text-ink-fade uppercase tracking-wider">agg</span>
+      <div className="flex items-stretch border border-rule">
+        {AGG_OPTIONS.map((o, i) => (
+          <button
+            key={o.value}
+            onClick={() => onChange(o.value)}
+            title={o.title}
+            className={cn(
+              "px-1.5 py-0.5 transition-colors",
+              i > 0 && "border-l border-rule",
+              value === o.value
+                ? "bg-paper-2 text-ink"
+                : "text-ink-fade hover:text-ink",
+            )}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </span>
   );
 }
 
