@@ -188,6 +188,14 @@ const plotDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/plots/$plotId",
   component: PlotDetailPage,
+  validateSearch: (raw: Record<string, unknown>) => {
+    const out: { ghost?: string } = {};
+    // The ghost is a JSON-encoded PlotConfig snapshot. Stored as a string
+    // because TanStack search params don't preserve nested objects cleanly
+    // through the URL, and we want it shareable.
+    if (typeof raw.ghost === "string" && raw.ghost) out.ghost = raw.ghost;
+    return out;
+  },
 });
 
 export const routeTree = rootRoute.addChildren([

@@ -3,7 +3,7 @@ import Plotly from "plotly.js-cartesian-dist-min";
 import createPlotComponent from "react-plotly.js/factory";
 import { useTheme } from "@/lib/theme";
 import {
-  buildFigure,
+  buildFigureWithGhost,
   filterRuns,
   parseFilter,
   type AggregationMode,
@@ -25,6 +25,9 @@ interface PlotCardProps {
   cols: ColumnOption[];
   onChange: (next: PlotConfig) => void;
   onRemove: () => void;
+  /** Optional ghost overlay — a pinned PlotConfig drawn underneath the
+   *  active plot in muted grey so the user can A/B against a baseline. */
+  ghost?: PlotConfig | null;
 }
 
 const KIND_OPTIONS: { value: PlotKind; label: string }[] = [
@@ -50,6 +53,7 @@ export function PlotCard({
   cols,
   onChange,
   onRemove,
+  ghost,
 }: PlotCardProps) {
   const colsByKey = useMemo(() => {
     const map: Record<string, ColumnOption> = {};
@@ -67,8 +71,8 @@ export function PlotCard({
     [runs, parsed],
   );
   const figure = useMemo(
-    () => buildFigure(config, filteredRuns, colsByKey, colors),
-    [config, filteredRuns, colsByKey, colors],
+    () => buildFigureWithGhost(config, filteredRuns, colsByKey, colors, ghost ?? null),
+    [config, filteredRuns, colsByKey, colors, ghost],
   );
 
   const plotRef = useRef<Plotly.PlotlyHTMLElement | null>(null);

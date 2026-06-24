@@ -1,4 +1,4 @@
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { lazy, Suspense, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNamedPlot } from "@/lib/queries";
@@ -13,9 +13,36 @@ const PlotCard = lazy(() =>
 
 export function PlotDetailPage() {
   const { plotId } = useParams({ from: "/plots/$plotId" });
+  const search = useSearch({ from: "/plots/$plotId" });
   const qc = useQueryClient();
-  const navigate = useNavigate();
+  const navigate = useNavigate({ from: "/plots/$plotId" });
   const { data, isLoading, error } = useNamedPlot(plotId);
+
+  // Ghost overlay — decoded from URL on every render so reloads and
+  // shared links restore the pinned baseline. Decode-failures fall through
+  // to null rather than crashing the page.
+  const ghost = useMemo<PlotConfig | null>(() => {
+    if (!search.ghost) return null;
+    try {
+      return JSON.parse(search.ghost) as PlotConfig;
+    } catch {
+      return null;
+    }
+  }, [search.ghost]);
+
+  const pinAsGhost = () => {
+    if (!data) return;
+    // Strip the local-only fields before snapshotting — id / namedPlotUuid
+    // come from this page's route, not the saved plot.
+    const cfg = data.config as unknown as Record<string, unknown>;
+    const { id: _id, namedPlotUuid: _np, ...rest } = cfg;
+    navigate({
+      search: (prev) => ({ ...prev, ghost: JSON.stringify(rest) }),
+      replace: true,
+    });
+  };
+  const clearGhost = () =>
+    navigate({ search: (prev) => ({ ...prev, ghost: undefined }), replace: true });
 
   const colsAndConfig = useMemo(() => {
     if (!data) return null;
@@ -161,13 +188,32 @@ export function PlotDetailPage() {
               stale
             </span>
           )}
-          <button
-            onClick={onDelete}
-            className="ml-auto mono text-[11px] uppercase tracking-wider text-ink-fade hover:text-accent transition-colors"
-            title="Delete this named plot"
-          >
-            delete
-          </button>
+          <div className="ml-auto flex items-baseline gap-3.5">
+            {ghost ? (
+              <button
+                onClick={clearGhost}
+                className="mono text-[11px] uppercase tracking-wider text-accent hover:text-ink transition-colors"
+                title="Remove the pinned ghost overlay"
+              >
+                ✕ clear ghost
+              </button>
+            ) : (
+              <button
+                onClick={pinAsGhost}
+                className="mono text-[11px] uppercase tracking-wider text-ink-fade hover:text-accent transition-colors"
+                title="Snapshot the current view as a faint ghost overlay so subsequent edits show as A/B against this baseline."
+              >
+                ◊ pin baseline
+              </button>
+            )}
+            <button
+              onClick={onDelete}
+              className="mono text-[11px] uppercase tracking-wider text-ink-fade hover:text-accent transition-colors"
+              title="Delete this named plot"
+            >
+              delete
+            </button>
+          </div>
         </div>
       </section>
 
@@ -184,6 +230,7 @@ export function PlotDetailPage() {
           cols={cols}
           onChange={onChange}
           onRemove={onDelete}
+          ghost={ghost}
         />
       </Suspense>
 

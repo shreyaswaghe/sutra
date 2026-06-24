@@ -509,6 +509,72 @@ export function buildFigure(
   return { data, layout, nPoints: totalPoints, colorbarTitle: "" };
 }
 
+/**
+ * Build a figure with an optional ghost overlay underneath. The ghost is
+ * just another buildFigure run; its traces are mutated to a uniform
+ * neutral grey at low opacity with dotted lines, so they read as "previous
+ * snapshot" without competing with the active palette.
+ *
+ * Active traces draw on top — ghost traces are inserted first.
+ */
+export function buildFigureWithGhost(
+  cfg: PlotConfig,
+  runs: RunRow[],
+  cols: Record<string, ColumnOption>,
+  theme: ThemeColors,
+  ghost?: PlotConfig | null,
+) {
+  const active = buildFigure(cfg, runs, cols, theme);
+  if (!ghost) return active;
+  const ghostFig = buildFigure(ghost, runs, cols, theme);
+
+  // Heatmaps overlaid on heatmaps is unreadable; skip ghost when either side
+  // would render as a heatmap.
+  const activeIsHeat = shouldBeHeatmap(cfg, cols);
+  const ghostIsHeat = shouldBeHeatmap(ghost, cols);
+  if (activeIsHeat || ghostIsHeat) return active;
+
+  const grey = theme.inkSoft;
+  const ghosted: unknown[] = (ghostFig.data as unknown[]).map((t) => {
+    const trace = t as Record<string, unknown>;
+    // Skip the band traces; they get re-styled below as a single tonexty
+    // fill on the muted central line, otherwise the band fights the
+    // active plot's own band for visual real estate.
+    if (
+      trace.fill === "tonexty" ||
+      (trace.line as { color?: string } | undefined)?.color === "rgba(0,0,0,0)"
+    ) {
+      // Drop helper / fill traces — keep ghosts as bare lines for clarity.
+      return null;
+    }
+    const name = trace.name ? `(ghost) ${trace.name}` : "(ghost)";
+    return {
+      ...trace,
+      name,
+      // Force a single muted grey across the whole ghost so the active
+      // palette stays meaningful. Dotted line distinguishes from active.
+      line: { color: grey, width: 1.1, dash: "dot" },
+      marker: { color: grey, size: 4, opacity: 0.6 },
+      opacity: 0.5,
+      showlegend: true,
+      legendgroup: `ghost-${trace.legendgroup ?? trace.name ?? "g"}`,
+      hovertemplate:
+        ((trace.hovertemplate as string | undefined) ?? "") +
+        // Hover labels Plotly's "extra" badge — overrides anything the
+        // active trace put there so the user can tell which they're on.
+        "<extra style='font-style:italic'>ghost</extra>",
+    };
+  }).filter(Boolean) as unknown[];
+
+  // Inserting ghost traces first means active draws on top.
+  const data = [...ghosted, ...(active.data as unknown[])];
+  // Active layout wins — its axis titles + legend placement are what the
+  // user is editing. Force the legend on so the ghost is labelled.
+  const layout = active.layout as Record<string, unknown>;
+  (layout as { showlegend?: boolean }).showlegend = true;
+  return { ...active, data, nPoints: active.nPoints, ghostNPoints: ghostFig.nPoints };
+}
+
 function buildHeatmap(
   cfg: PlotConfig,
   runs: RunRow[],
