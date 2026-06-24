@@ -550,6 +550,7 @@ function ResourcesTable({ resources }: { resources: Resource[] }) {
               <td className="px-3 py-1.5 mono text-[12px] text-ink">
                 <ResourceLink
                   uuid={r.uuid}
+                  path={(r as { path?: string | null }).path}
                   className="hover:text-accent transition-colors"
                   title={r.uuid}
                 >

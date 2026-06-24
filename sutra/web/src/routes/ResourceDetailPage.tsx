@@ -46,6 +46,7 @@ export function ResourceDetailPage() {
         createdAt={resource.created_at}
         stored={resource.stored}
         producingRunUuid={producing_run?.uuid ?? null}
+        path={(resource as { path?: string | null }).path ?? null}
       />
 
       <section>
@@ -80,6 +81,7 @@ function Header({
   createdAt,
   stored,
   producingRunUuid,
+  path,
 }: {
   resourceUuid: string;
   name: string;
@@ -90,6 +92,7 @@ function Header({
   createdAt: string;
   stored: boolean;
   producingRunUuid: string | null;
+  path: string | null;
 }) {
   return (
     <section className="space-y-2 pb-3 border-b border-rule">
@@ -164,6 +167,18 @@ function Header({
       <div className="eyebrow text-ink-fade">
         created {new Date(createdAt).toLocaleString()}
       </div>
+      {path && (
+        <div className="flex items-baseline gap-2 mono text-[11px] text-ink-fade tabular">
+          <span className="uppercase tracking-wider">path</span>
+          <CopyButton
+            text={path}
+            label="filesystem path"
+            className="text-ink-soft hover:text-accent transition-colors break-all"
+          >
+            <span>{path}</span>
+          </CopyButton>
+        </div>
+      )}
     </section>
   );
 }

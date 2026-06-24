@@ -447,6 +447,16 @@ function ResourceRow({
       icon: "⎘",
       onSelect: () => copyToClipboard(resource.uuid),
     },
+    ...((resource as { path?: string | null }).path
+      ? ([
+          {
+            label: "Copy filesystem path",
+            icon: "⎘",
+            onSelect: () =>
+              copyToClipboard((resource as { path?: string }).path!),
+          },
+        ])
+      : []),
   ]);
 
   return (

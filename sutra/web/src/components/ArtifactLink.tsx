@@ -66,8 +66,8 @@ export function plotMenuItems(uuid: string): Entry[] {
   ];
 }
 
-export function resourceMenuItems(uuid: string): Entry[] {
-  return [
+export function resourceMenuItems(uuid: string, path?: string | null): Entry[] {
+  const out: Entry[] = [
     navItem("Open resource", `/resources/${uuid}`),
     newTabItem("Open in new tab", `/resources/${uuid}`),
     { type: "separator" },
@@ -85,6 +85,14 @@ export function resourceMenuItems(uuid: string): Entry[] {
     { type: "separator" },
     copyItem(uuid),
   ];
+  if (path) {
+    out.push({
+      label: "Copy filesystem path",
+      icon: "⎘",
+      onSelect: () => copyToClipboard(path),
+    });
+  }
+  return out;
 }
 
 // ─── Link components ─────────────────────────────────────────────────────────
@@ -179,12 +187,13 @@ export function PlotLink({
 
 export function ResourceLink({
   uuid,
+  path,
   children,
   className,
   title,
   onClick,
-}: BaseProps & { uuid: string }) {
-  const ctx = useContextMenu(resourceMenuItems(uuid));
+}: BaseProps & { uuid: string; path?: string | null }) {
+  const ctx = useContextMenu(resourceMenuItems(uuid, path));
   return (
     <>
       <Link

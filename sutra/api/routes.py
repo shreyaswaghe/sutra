@@ -513,7 +513,26 @@ def get_run_array(run_uuid: str, observable_name: str):
 
 @router.get("/runs/{run_uuid}/resources")
 def list_run_resources(run_uuid: str):
-    return _store.list_resources_for_run(_resolve_run(run_uuid).id)
+    return [_with_path(r) for r in _store.list_resources_for_run(_resolve_run(run_uuid).id)]
+
+
+def _resource_path(res) -> str | None:
+    """Absolute filesystem path on the server for this resource. Stored
+    resources live inside the catalogue's resource store; register-by-reference
+    resources keep their original abs_path."""
+    if not res:
+        return None
+    raw = _resource_store.get_path(res.file_hash) if res.stored else res.abs_path
+    return str(Path(raw).resolve()) if raw else None
+
+
+def _with_path(res):
+    """Resource row serialised to a dict with a `path` field appended."""
+    if res is None:
+        return None
+    d = res.model_dump() if hasattr(res, "model_dump") else dict(res)
+    d["path"] = _resource_path(res)
+    return d
 
 
 @router.get("/runs/{run_uuid}/visuals")
@@ -707,7 +726,7 @@ def list_resources_route(
         if qq and qq not in res.name.lower() and qq not in (res.resource_type or "").lower():
             continue
         out.append({
-            "resource": res,
+            "resource": _with_path(res),
             "run": {"uuid": run.uuid, "parameters": run.parameters} if run else None,
             "sweep": {"uuid": sweep.uuid, "name": sweep.name} if sweep else None,
         })
@@ -733,7 +752,7 @@ def get_resource_detail(resource_uuid: str):
         for e in _store.list_outgoing_edges(ArtifactKind.resource, res.id)
     ]
     return {
-        "resource": res,
+        "resource": _with_path(res),
         "producing_run": producing_run,
         "lineage_up": lineage_up,
         "lineage_down": lineage_down,
