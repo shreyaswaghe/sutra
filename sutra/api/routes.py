@@ -114,7 +114,7 @@ def observable_coverage(catalogue_id: int):
     for sw in sweeps:
         sw_params = set((sw.parameter_schema or {}).keys())
         for obs in _store.list_observables(sw.id):
-            if (obs.dtype.value if hasattr(obs.dtype, "value") else obs.dtype) != "scalar":
+            if _dtype_str(obs.dtype) != "scalar":
                 continue
             entry = by_name.setdefault(obs.name, {
                 "name": obs.name,
@@ -179,6 +179,12 @@ def _resolve_run(run_uuid: str):
     if run is None:
         raise HTTPException(404, "Run not found")
     return run
+
+
+def _dtype_str(dtype) -> str:
+    """Observable dtype is sometimes an Enum, sometimes already a string
+    (sqlmodel quirks across paths). Normalize once."""
+    return dtype.value if hasattr(dtype, "value") else dtype
 
 
 def _resource_uuid(resource_id):
@@ -391,7 +397,8 @@ def run_detail(run_uuid: str):
             continue
         # For image_set values, include the linked frame resources
         members = None
-        if obs.dtype.value == "image_set":
+        dtype = _dtype_str(obs.dtype)
+        if dtype == "image_set":
             ms = _store.list_image_set_members(v.id)
             members = [
                 {
@@ -405,7 +412,7 @@ def run_detail(run_uuid: str):
         value_payload.append({
             "observable_name": obs.name,
             "observable_uuid": obs.uuid,
-            "dtype": obs.dtype.value,
+            "dtype": dtype,
             "unit": obs.unit,
             "stage": obs.stage,
             "scalar_value": v.scalar_value,
@@ -497,7 +504,7 @@ def get_run_array(run_uuid: str, observable_name: str):
         raise HTTPException(404, "No array value recorded for this run + observable")
     arr = _array_store.read(array_key)
     return {
-        "dtype": obs.dtype.value if hasattr(obs.dtype, "value") else obs.dtype,
+        "dtype": _dtype_str(obs.dtype),
         "shape": list(arr.shape),
         "unit": obs.unit,
         "data": arr.tolist(),
@@ -518,7 +525,7 @@ def list_run_visuals(run_uuid: str):
         res = _store.get_resource(val.resource_id) if val.resource_id else None
         result.append({
             "observable": obs.name,
-            "dtype": obs.dtype.value if hasattr(obs.dtype, "value") else obs.dtype,
+            "dtype": _dtype_str(obs.dtype),
             "obs_value_id": val.id,
             "resource_id": val.resource_id,
             "resource_uuid": res.uuid if res else None,
@@ -569,7 +576,7 @@ def list_sweep_arrays(sweep_uuid: str, observable_name: str):
     return {
         "observable": {
             "name": obs.name,
-            "dtype": obs.dtype.value if hasattr(obs.dtype, "value") else obs.dtype,
+            "dtype": _dtype_str(obs.dtype),
             "unit": obs.unit,
         },
         "runs": out,
@@ -587,7 +594,7 @@ def list_sweep_visuals(sweep_uuid: str, observable_name: str):
     sweep = _resolve_sweep(sweep_uuid)
     pairs = _store.list_visual_values_for_sweep(sweep.id, observable_name)
     obs_row = _store.get_observable_by_name(sweep.id, observable_name)
-    dtype = obs_row.dtype.value if obs_row and hasattr(obs_row.dtype, "value") else "image"
+    dtype = _dtype_str(obs_row.dtype) if obs_row else "image"
     is_set = dtype == "image_set"
     result = []
     for val, run in pairs:

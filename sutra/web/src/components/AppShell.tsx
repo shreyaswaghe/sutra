@@ -164,7 +164,7 @@ function Footer() {
     <footer className="border-t border-rule">
       <div className="px-6 h-8 flex items-center justify-between mono text-[10.5px] text-ink-fade tracking-wide uppercase">
         <span>SUTRA · research catalogue</span>
-        <span>v0.x · phase 3 in progress</span>
+        <span>v0.x</span>
       </div>
     </footer>
   );

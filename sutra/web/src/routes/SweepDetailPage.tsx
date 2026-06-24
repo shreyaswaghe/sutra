@@ -96,10 +96,6 @@ export function SweepDetailPage() {
   );
 }
 
-// Plots used to live here, scoped per-sweep in localStorage. The pivot moved
-// them to /plots as catalogue artifacts. The Sweep page now surfaces backlinks
-// via <SweepBacklinks>. See plans/plot_interface_pivot.md.
-
 // ─── Header ──────────────────────────────────────────────────────────────────
 
 function Header({
