@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.middleware.wsgi import WSGIMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.requests import Request
@@ -28,29 +27,15 @@ def create_app(catalogue_path: str | Path) -> FastAPI:
     resource_store = ResourceStore(sutra_dir / "resources")
     event_bus = EventBus()
 
-    # Ensure catalogue record exists
-    cat = store.get_catalogue_by_path(str(root))
-    if cat is None:
-        cat = store.create_catalogue(name=root.name, description=None, root_path=str(root))
+    # Ensure the catalogue row exists; init_stores reads it back internally.
+    if store.get_catalogue_by_path(str(root)) is None:
+        store.create_catalogue(name=root.name, description=None, root_path=str(root))
 
     init_stores(store, array_store, resource_store, root, event_bus)
 
     app = FastAPI(title="Sutra", description="Research catalogue API")
     app.include_router(router, prefix="/api")
-
-    # Legacy Dash UI mounted at /legacy/ during the React port. Will be removed
-    # at the end of Phase 3 (see plans/master_roadmap.md).
-    from ..ui.app import create_dash_app
-
-    dash_app = create_dash_app(
-        store, array_store, cat.id,
-        resource_store=resource_store,
-        requests_pathname_prefix="/legacy/",
-    )
-    app.mount("/legacy", WSGIMiddleware(dash_app.server))
-
     _mount_react_bundle(app)
-
     return app
 
 

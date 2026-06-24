@@ -46,13 +46,6 @@ function TopBar() {
           <NavLink to="/"           label="Sweeps"    active={path === "/"} />
           <NavLink to="/plots"      label="Plots"     active={path.startsWith("/plots")} />
           <NavLink to="/resources"  label="Resources" active={path.startsWith("/resources")} />
-          <a
-            href="/legacy/"
-            className="text-ink-fade hover:text-ink transition-colors"
-            title="The previous Dash UI — kept until Phase 3 finishes"
-          >
-            Legacy
-          </a>
         </nav>
 
         <div className="ml-auto flex items-center gap-4 text-[12px]">
