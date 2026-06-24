@@ -235,6 +235,29 @@ const axisLabel = (c: ColumnOption | undefined): string => {
   return c.unit ? `${c.label} [${c.unit}]` : c.label;
 };
 
+/** Resolve `kind="auto"` to the concrete kind we'd actually render with for
+ *  the current data. Returns the explicit kind when it's not "auto". Used
+ *  by the KindSelect "view-as" pill so the user can see what auto picks. */
+export function resolveKind(
+  cfg: PlotConfig,
+  runs: RunRow[],
+  cols: Record<string, ColumnOption>,
+): "scatter" | "line" | "heatmap" {
+  if (cfg.kind === "scatter" || cfg.kind === "line" || cfg.kind === "heatmap") {
+    return cfg.kind;
+  }
+  if (shouldBeHeatmap(cfg, cols)) return "heatmap";
+  // Mirror the inferMode heuristic over the actual runs: lines+markers if
+  // X is unique per run AND we have at least a handful of points.
+  const xs: number[] = [];
+  for (const r of runs) {
+    const v = getValue(r, cfg.x);
+    if (v !== null) xs.push(v);
+  }
+  const unique = new Set(xs).size === xs.length;
+  return unique && xs.length > 2 ? "line" : "scatter";
+}
+
 function commonLayout(
   theme: ThemeColors,
   xCol?: ColumnOption,

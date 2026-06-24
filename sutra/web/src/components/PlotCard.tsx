@@ -6,6 +6,7 @@ import {
   buildFigureWithGhost,
   filterRuns,
   parseFilter,
+  resolveKind,
   type AggregationMode,
   type ColumnOption,
   type PlotConfig,
@@ -73,6 +74,10 @@ export function PlotCard({
   const figure = useMemo(
     () => buildFigureWithGhost(config, filteredRuns, colsByKey, colors, ghost ?? null),
     [config, filteredRuns, colsByKey, colors, ghost],
+  );
+  const resolvedKind = useMemo(
+    () => resolveKind(config, filteredRuns, colsByKey),
+    [config, filteredRuns, colsByKey],
   );
 
   const plotRef = useRef<Plotly.PlotlyHTMLElement | null>(null);
@@ -183,6 +188,7 @@ export function PlotCard({
           )}
           <KindSelect
             value={config.kind}
+            resolved={resolvedKind}
             onChange={(kind) => onChange({ ...config, kind })}
           />
           <span className="ml-auto mono text-[10.5px] text-ink-fade tabular">
@@ -570,9 +576,14 @@ function AggregationSelect({
 
 function KindSelect({
   value,
+  resolved,
   onChange,
 }: {
   value: PlotKind;
+  /** What `auto` actually resolved to with the current data; surfaced as a
+   *  trailing `· scatter` annotation on the "auto" button so the user can
+   *  tell what they'd be overriding. */
+  resolved: "scatter" | "line" | "heatmap";
   onChange: (v: PlotKind) => void;
 }) {
   return (
@@ -581,6 +592,11 @@ function KindSelect({
         <button
           key={o.value}
           onClick={() => onChange(o.value)}
+          title={
+            o.value === "auto"
+              ? `Inferred from data: ${resolved}. Click to keep auto-inference.`
+              : `Force the plot to render as ${o.value}.`
+          }
           className={cn(
             "px-2 py-0.5 transition-colors",
             i > 0 && "border-l border-rule",
@@ -590,6 +606,9 @@ function KindSelect({
           )}
         >
           {o.label}
+          {o.value === "auto" && (
+            <span className="ml-1 text-ink-fade">· {resolved}</span>
+          )}
         </button>
       ))}
     </div>
