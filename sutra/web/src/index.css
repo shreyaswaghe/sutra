@@ -108,7 +108,18 @@
     font-feature-settings: "ss01", "ss02", "cv11";
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
-    /* Faint graph-paper dot grid — subtle research-notebook texture. */
+  }
+
+  /* Faint graph-paper dot grid — subtle research-notebook texture.
+     Painted into a viewport-fixed pseudo so the browser caches one layer and
+     skips repainting it on every scroll frame (macOS Retina + radial gradient
+     on body = real scroll jank). */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
     background-image:
       radial-gradient(circle, hsl(var(--ink) / 0.05) 0.7px, transparent 0.7px);
     background-size: 14px 14px;
