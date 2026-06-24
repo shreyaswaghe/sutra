@@ -28,6 +28,11 @@ from .core.store import Store
 
 _SUTRA_DIR = ".sutra"
 
+# An image_set frame: (image, label). The image is anything _encode_image
+# accepts (PIL.Image, ndarray, Path, bytes); the label may be None. Bare
+# images (no label) are also accepted in record(image_set, [...]).
+Frame = tuple[Any, str | None]
+
 
 class _TeeWriter:
     """A write-through proxy that mirrors output to both the original stream and a BytesIO buffer.
@@ -214,6 +219,15 @@ class Run:
 
         elif obs.dtype in (ObservableDtype.array_1d, ObservableDtype.array_2d, ObservableDtype.array_3d):
             arr = np.asarray(value)
+            expected_ndim = {ObservableDtype.array_1d: 1,
+                             ObservableDtype.array_2d: 2,
+                             ObservableDtype.array_3d: 3}[obs.dtype]
+            if arr.ndim != expected_ndim:
+                raise ValueError(
+                    f"Observable {observable_name!r} declared {obs.dtype.value} "
+                    f"(ndim={expected_ndim}) but got ndim={arr.ndim} value of "
+                    f"shape {arr.shape}."
+                )
             key = self._array_store.write(self._id, observable_name, arr)
             self._store.record_value(self._id, obs.id, None, key)
 
@@ -292,50 +306,57 @@ class Run:
         mime_type: str | None = None,
         metadata: dict | None = None,
         copy: bool = True,
-    ) -> None:
+    ):
         """Attach a file artifact to this run.
 
         copy=True  (default): file is copied into the content-addressed store.
                               Duplicates are free — same hash means no second copy.
         copy=False:           only the hash + absolute path are recorded; the
                               original file is not touched and must remain accessible.
+
+        Returns the Resource row so the caller can pass it to a downstream
+        run's use_resource() without a separate lookup.
         """
         src = Path(source_path)
         if copy:
             file_hash, rel_path, file_size = self._resource_store.store(src)
-            self._store.create_resource(
+            return self._store.create_resource(
                 run_id=self._id, name=name, resource_type=resource_type,
                 file_hash=file_hash, rel_path=rel_path, file_size=file_size,
                 mime_type=mime_type, metadata=metadata or {},
                 stored=True, abs_path=None,
             )
-        else:
-            file_hash, abs_str, file_size = self._resource_store.register(src)
-            self._store.create_resource(
-                run_id=self._id, name=name, resource_type=resource_type,
-                file_hash=file_hash, rel_path="", file_size=file_size,
-                mime_type=mime_type, metadata=metadata or {},
-                stored=False, abs_path=abs_str,
-            )
+        file_hash, abs_str, file_size = self._resource_store.register(src)
+        return self._store.create_resource(
+            run_id=self._id, name=name, resource_type=resource_type,
+            file_hash=file_hash, rel_path="", file_size=file_size,
+            mime_type=mime_type, metadata=metadata or {},
+            stored=False, abs_path=abs_str,
+        )
 
     def use_resource(
         self,
-        resource_id: int,
+        resource,
         *,
         name: str | None = None,
         role: str = "input",
     ) -> None:
         """Declare that this run consumed an existing resource as input.
 
-        Records a `consumed` lineage edge from the resource to this run. The resource
-        must already exist (typically a library resource created via Catalogue.add_resource,
-        or a resource produced by an earlier run).
+        Accepts either a Resource row (returned by attach_resource) or its
+        integer id. Records a `consumed` lineage edge from the resource to
+        this run.
         """
+        resource_id = resource.id if hasattr(resource, "id") else int(resource)
         self._store.add_edge(
             ArtifactKind.resource, resource_id,
             ArtifactKind.run, self._id,
             EDGE_CONSUMED, name=name, role=role,
         )
+
+    def resources(self) -> list:
+        """All Resource rows attached to this run."""
+        return self._store.list_resources_for_run(self._id)
 
     def continue_from(self, prior_run_id: int) -> None:
         """Declare that this run continues (restarts from) a prior run.
@@ -629,6 +650,10 @@ class Sweep:
                         PIL.Image, np.ndarray, Path, bytes, or list thereof.
         """
         self._extractors.append(ExtractorDef(observable=observable, resource_name=resource, fn=fn))
+
+    def runs(self) -> list:
+        """All Run rows in this sweep."""
+        return self._store.list_runs(self._id)
 
     # ── Run execution ─────────────────────────────────────────────────────
 
@@ -1007,10 +1032,23 @@ class Catalogue:
     def id(self) -> int:
         return self._id
 
+    @property
+    def path(self) -> Path:
+        """Filesystem root of this catalogue."""
+        return self.root_path
+
     @classmethod
-    def open(cls, path: str | Path, name: str | None = None) -> "Catalogue":
-        """Open (or create) a catalogue at the given directory."""
+    def open(cls, path: str | Path, name: str | None = None,
+             reset: bool = False) -> "Catalogue":
+        """Open (or create) a catalogue at the given directory.
+
+        reset=True deletes any existing catalogue at `path` before opening —
+        convenient for tutorials and tests.
+        """
         root = Path(path).resolve()
+        if reset and root.exists():
+            import shutil as _shutil
+            _shutil.rmtree(root)
         sutra_dir = root / _SUTRA_DIR
         sutra_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1024,6 +1062,22 @@ class Catalogue:
                 name=name or root.name, description=None, root_path=str(root)
             )
         return cls(root, store, array_store, resource_store, cat.id)
+
+    @contextmanager
+    def resume_run(self, run_id: int) -> Generator["Run", None, None]:
+        """Resume an existing pending/submitted run. Sugar over Run.resume() —
+        no need to thread the catalogue path through your code."""
+        with Run.resume(self.root_path, run_id) as run:
+            yield run
+
+    def runs(self, sweep_id: int | None = None) -> list:
+        """All Run rows in this catalogue (optionally filtered to one sweep)."""
+        if sweep_id is not None:
+            return self._store.list_runs(sweep_id)
+        out: list = []
+        for sw in self._store.list_sweeps(self._id):
+            out.extend(self._store.list_runs(sw.id))
+        return out
 
     def declare_observables(self, observables: list[Observable]) -> None:
         """Declare observables at catalogue scope.
@@ -1074,10 +1128,18 @@ class Catalogue:
     def create_study(
         self, name: str, description: str | None = None,
         tags: dict | None = None,
+        sweeps: list["Sweep"] | None = None,
     ) -> "Study":
-        """Create a study — a coordinated grouping of sweeps."""
+        """Create a study — a coordinated grouping of sweeps.
+
+        Pass `sweeps=[a, b]` to populate it in one call instead of looping
+        add_sweep().
+        """
         row = self._store.create_study(self._id, name, description, tags)
-        return Study(row.id, self._store)
+        study = Study(row.id, self._store)
+        for sw in (sweeps or []):
+            study.add_sweep(sw)
+        return study
 
     def get_study(self, study_id: int | str) -> "Study | None":
         if isinstance(study_id, str):
@@ -1096,6 +1158,7 @@ class Catalogue:
         observables: list[Observable | str],
         description: str | None = None,
         tags: dict | None = None,
+        extractors: dict[str, tuple[str, Callable[[Path], Any]]] | None = None,
     ) -> Sweep:
         """Declare a new parameter sweep with its observable quantities.
 
@@ -1133,10 +1196,13 @@ class Catalogue:
                     unit=entry.unit,
                     description=entry.description,
                 )
-        return Sweep(
+        sweep = Sweep(
             sweep_db.id, self._store, self._array_store,
             self._resource_store, catalogue_path=self.root_path,
         )
+        for obs_name, (res_name, fn) in (extractors or {}).items():
+            sweep.add_extractor(obs_name, res_name, fn)
+        return sweep
 
     def get_sweep(self, sweep_id: int) -> Sweep:
         return Sweep(

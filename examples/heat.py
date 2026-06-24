@@ -160,26 +160,23 @@ def populate(cat, *, quick: bool = True):
     )
     _execute_sweep(cat, gridconv, gridconv_grid, n_steps)
 
-    study = cat.create_study(
+    cat.create_study(
         name="Heat-equation calibration",
         description="Main parameter scan + grid-convergence sub-study. Share the "
                     "same scalar observables so cross-sweep aggregation works.",
+        sweeps=[main, gridconv],
     )
-    study.add_sweep(main)
-    study.add_sweep(gridconv)
-    return main, gridconv, study
+    return main, gridconv
 
 
 def _execute_sweep(cat, sweep, grid, n_steps: int) -> None:
     """Run each (k, nx, src) by shelling `sutra run examples/heat.py` so the
     stdout + params-file fingerprint are captured and the run is rerunnable.
-    Then harvest scalars from the captured stdout, and re-record arrays / images
-    in a second pass (the CLI doesn't speak Sutra)."""
-    catalogue_path = Path(cat._root).resolve()
+    Then re-open each run to attach the h5 + record arrays / image (the CLI
+    doesn't speak Sutra)."""
     tmp_dir = Path(tempfile.mkdtemp(prefix="heat_"))
     self_path = Path(__file__).resolve()
 
-    # First pass: shell `sutra run` to dispatch each config + capture stdout.
     for i, (k, nx, src) in enumerate(grid):
         params = {"k": k, "nx": nx, "source_amp": src, "n_steps": n_steps}
         params_file = tmp_dir / f"p_{i:03d}.json"
@@ -188,11 +185,11 @@ def _execute_sweep(cat, sweep, grid, n_steps: int) -> None:
 
         cmd = [
             sys.executable, "-m", "sutra", "run",
-            str(catalogue_path),
+            str(cat.path),
             "--sweep",  str(sweep.id),
             "--params", str(params_file),
             "--reason", f"k={k} nx={nx} src={src}",
-            "--allow-dirty",
+            "--allow-dirty", "--json",
             "--",
             sys.executable, str(self_path), str(params_file), str(h5_file),
         ]
@@ -201,19 +198,13 @@ def _execute_sweep(cat, sweep, grid, n_steps: int) -> None:
             print(f"    [warn] heat run {i} failed: {r.stderr.strip()[:160]}")
             continue
 
-        # Locate the just-created run (most-recent completed run matching params).
-        runs = [r for r in cat._store.list_runs(sweep.id)
-                if r.parameters.get("k") == k and r.parameters.get("nx") == nx
-                and r.parameters.get("source_amp") == src]
-        if not runs:
-            continue
-        run_row = max(runs, key=lambda r: r.created_at)
+        # `sutra run --json` emits one JSON line on stdout with run_uuid + id.
+        info = json.loads(r.stdout.strip().splitlines()[-1])
+        run_id = info["run_id"]
 
-        # Re-open the run to attach the h5 + record arrays/image.
-        from sutra.sdk import Run
         T_hist, res, x, times = solve(k=k, nx=nx, source_amp=src, n_steps=n_steps)
         spacetime_png = _render_spacetime(T_hist, x, times)
-        with Run.resume(catalogue_path, run_row.id) as run:
+        with cat.resume_run(run_id) as run:
             run.attach_resource("trajectory", h5_file, resource_type="trajectory",
                                 mime_type="application/x-hdf5")
             run.record("result.residuals", res)

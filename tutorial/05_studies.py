@@ -11,7 +11,6 @@ roll-up.
 Run:  python tutorial/05_studies.py
 """
 from pathlib import Path
-import shutil
 
 from sutra import Catalogue, Observable
 
@@ -20,10 +19,7 @@ CAT_PATH = Path("./tutorial_catalogues/05_studies")
 
 
 def main() -> None:
-    if CAT_PATH.exists():
-        shutil.rmtree(CAT_PATH)
-
-    cat = Catalogue.open(CAT_PATH, name="Tutorial 05")
+    cat = Catalogue.open(CAT_PATH, name="Tutorial 05", reset=True)
     # The shared vocabulary that lets the two sweeps roll up together.
     cat.declare_observables([Observable("result.score", dtype="scalar")])
 
@@ -47,13 +43,12 @@ def main() -> None:
         with sw_b.run(allow_dirty=True, alpha=0.5, beta=beta) as run:
             run.record("result.score", beta * 7)
 
-    # Group both into one study.
+    # Group both into one study. Pass sweeps=[...] to populate in one call.
     study = cat.create_study(
         name="score_calibration",
         description="alpha-scan and beta-scan together; aggregate across both.",
+        sweeps=[sw_a, sw_b],
     )
-    study.add_sweep(sw_a)
-    study.add_sweep(sw_b)
 
     # Aggregate: one entry per shared observable, rolled across both sweeps.
     stats = study.aggregate_stats()

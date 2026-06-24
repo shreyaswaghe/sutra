@@ -142,8 +142,10 @@ def _render_network(edges: np.ndarray, t_infect: np.ndarray, title: str) -> byte
             ax.plot([pos[i, 0], pos[j, 0]], [pos[i, 1], pos[j, 1]],
                     color="0.85", linewidth=0.4, zorder=1)
     # nodes coloured by infection time (-1 = never)
-    colors = np.where(t_infect < 0, "#888888",
-                      plt.cm.plasma((t_infect / max(t_infect.max(), 1)).clip(0, 1)))
+    t_max = max(int(t_infect.max()), 1)
+    norm = np.clip(t_infect / t_max, 0, 1)
+    colors = plt.cm.plasma(norm)
+    colors[t_infect < 0] = [0.55, 0.55, 0.55, 1.0]
     ax.scatter(pos[:, 0], pos[:, 1], c=colors, s=10, zorder=2)
     ax.set_xticks([]); ax.set_yticks([])
     ax.set_title(title, fontsize=8)

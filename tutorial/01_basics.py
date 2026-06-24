@@ -9,7 +9,6 @@ The smallest possible Sutra program:
 Run:  python tutorial/01_basics.py
 """
 from pathlib import Path
-import shutil
 
 from sutra import Catalogue, Observable
 
@@ -18,10 +17,7 @@ CAT_PATH = Path("./tutorial_catalogues/01_basics")
 
 
 def main() -> None:
-    if CAT_PATH.exists():
-        shutil.rmtree(CAT_PATH)
-
-    cat = Catalogue.open(CAT_PATH, name="Tutorial 01")
+    cat = Catalogue.open(CAT_PATH, name="Tutorial 01", reset=True)
 
     # Observables live at *catalogue* scope. Declare once, reference by name
     # in every sweep that records them.

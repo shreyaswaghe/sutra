@@ -12,7 +12,6 @@ Run:  python tutorial/02_rich_observables.py
 """
 from pathlib import Path
 import io
-import shutil
 
 import numpy as np
 import matplotlib
@@ -35,10 +34,7 @@ def render_png(arr: np.ndarray, title: str) -> bytes:
 
 
 def main() -> None:
-    if CAT_PATH.exists():
-        shutil.rmtree(CAT_PATH)
-
-    cat = Catalogue.open(CAT_PATH, name="Tutorial 02")
+    cat = Catalogue.open(CAT_PATH, name="Tutorial 02", reset=True)
     cat.declare_observables([
         Observable("series",    dtype="array_1d"),
         Observable("field",     dtype="array_2d"),

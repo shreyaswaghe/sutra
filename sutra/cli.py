@@ -578,6 +578,9 @@ def _tee(src_pipe, *dest_writers):
               help="Input file to fingerprint and attach (repeatable).")
 @click.option("--allow-dirty", is_flag=True, default=False,
               help="Allow running with uncommitted git changes.")
+@click.option("--json", "emit_json", is_flag=True, default=False,
+              help="Print one JSON line on stdout with {run_uuid, exit_code, status} "
+                   "so a caller can match the resulting run without parameter heuristics.")
 @click.argument("command", nargs=-1, type=click.UNPROCESSED)
 def run_cmd(
     path: str,
@@ -587,6 +590,7 @@ def run_cmd(
     reason: str | None,
     input_files: tuple[str, ...],
     allow_dirty: bool,
+    emit_json: bool,
     command: tuple[str, ...],
 ) -> None:
     """Wrap any command and record it as a run in the catalogue.
@@ -744,6 +748,14 @@ def run_cmd(
         f"\nRun {run_id} → {final_status.value} (exit code {exit_code})",
         err=True,
     )
+    if emit_json:
+        run_row = cat._store.get_run(run_id)
+        click.echo(json.dumps({
+            "run_uuid": run_row.uuid if run_row else None,
+            "run_id":   run_id,
+            "exit_code": exit_code,
+            "status":   final_status.value,
+        }))
     if exit_code != 0:
         sys.exit(exit_code)
 

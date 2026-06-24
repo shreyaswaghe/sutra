@@ -57,7 +57,13 @@ def check_clean(cwd: Path | None = None, allow_dirty: bool = False) -> dict:
 
     Returns the git info dict (empty if not in a git repo).
     Skips the check entirely when not in a git repo.
+
+    Set the environment variable SUTRA_ALLOW_DIRTY=1 to globally bypass the
+    check — useful for tutorials, tests, and CI.
     """
+    import os
+    if os.environ.get("SUTRA_ALLOW_DIRTY") in ("1", "true", "yes"):
+        allow_dirty = True
     info = get_git_info(cwd)
     if info and not allow_dirty and info.get("dirty"):
         files = "\n  ".join(info.get("dirty_files", [])[:10])

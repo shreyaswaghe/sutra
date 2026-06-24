@@ -23,10 +23,7 @@ CAT_PATH = Path("./tutorial_catalogues/03_resources_and_capture")
 
 
 def main() -> None:
-    if CAT_PATH.exists():
-        shutil.rmtree(CAT_PATH)
-
-    cat = Catalogue.open(CAT_PATH, name="Tutorial 03")
+    cat = Catalogue.open(CAT_PATH, name="Tutorial 03", reset=True)
     cat.declare_observables([Observable("result.size", dtype="scalar", unit="bytes")])
 
     sw = cat.create_sweep(

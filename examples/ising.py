@@ -148,13 +148,13 @@ def populate(cat, *, quick: bool = True):
             _run_one(sweep_L, T=L_scan_T, L=L, seed=seed,
                      n_equil=n_equil, n_measure=n_measure, filmstrip=False)
 
-    study = cat.create_study(
+    cat.create_study(
         name="Ising critical scaling",
         description="Onsager's 2D Ising: T-scan reveals the order-parameter cusp; "
                     "finite-size scan at T_c lets χ_max ~ L^(γ/ν) checks happen.",
+        sweeps=[sweep_T, sweep_L],
     )
-    study.add_sweep(sweep_T); study.add_sweep(sweep_L)
-    return sweep_T, sweep_L, study
+    return sweep_T, sweep_L
 
 
 def _run_one(sweep, *, T: float, L: int, seed: int,

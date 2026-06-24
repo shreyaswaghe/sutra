@@ -5,17 +5,15 @@ is a Python function. But often the solver is a binary, a SLURM job, or
 just lives in a separate process that knows nothing about Sutra.
 
 The dispatch pattern:
-  1. `sweep.plan(configs)`   — pre-create Run rows in 'pending' status,
-                               without executing anything.
-  2. external solver runs    — outside Sutra. It writes output files into
-                               a known place. Resume the run to record
-                               its output as a resource.
-  3. `sweep.add_extractor()` — register a parser that knows how to read
-                               that output file format.
-  4. `sweep.harvest()`       — Sutra runs each extractor against the
-                               attached resources, records the extracted
-                               values as observables, and flips runs to
-                               'harvested'.
+  1. declare extractors at create_sweep time (one parser per output observable).
+  2. `sweep.plan(configs)`  — pre-create Run rows in 'pending' status, without
+                              executing anything.
+  3. external solver runs   — outside Sutra. It writes output files; you
+                              re-open the run via cat.resume_run() to attach
+                              the output as a resource.
+  4. `sweep.harvest()`      — Sutra runs each declared extractor against the
+                              attached resources, records the extracted
+                              values, and flips runs to 'harvested'.
 
 Run:  python tutorial/04_plan_harvest.py
 """
@@ -24,7 +22,6 @@ import shutil
 import tempfile
 
 from sutra import Catalogue, Observable
-from sutra.sdk import Run
 
 
 CAT_PATH = Path("./tutorial_catalogues/04_plan_harvest")
@@ -49,38 +46,35 @@ def parse_final_value(path: Path) -> float:
 
 
 def main() -> None:
-    if CAT_PATH.exists():
-        shutil.rmtree(CAT_PATH)
-
-    cat = Catalogue.open(CAT_PATH, name="Tutorial 04")
+    cat = Catalogue.open(CAT_PATH, name="Tutorial 04", reset=True)
     cat.declare_observables([Observable("result.final_value", dtype="scalar")])
 
+    # Declare extractors up-front via the create_sweep kwarg — one entry per
+    # output observable: {obs_name: (resource_name_or_type, parser_fn)}.
     sw = cat.create_sweep(
         name="dispatch",
         parameters={"amplitude": [0.5, 1.0, 2.0], "n_steps": [100, 500]},
         observables=["result.final_value"],
+        extractors={"result.final_value": ("solver_output", parse_final_value)},
     )
 
-    # 1. Plan: pre-create pending runs without executing them.
+    # Plan: pre-create pending runs without executing them.
     configs = [{"amplitude": a, "n_steps": n}
                for a in [0.5, 1.0, 2.0] for n in [100, 500]]
     runs = sw.plan(configs, allow_dirty=True)
     print(f"Planned {len(runs)} pending runs.")
 
-    # 2. "Run them externally" — here, in-process for the demo. Each run gets
-    #    re-opened (Run.resume) so we can attach the solver output as a resource.
+    # "External solver" — here, in-process for the demo. Each run is re-opened
+    # via cat.resume_run() so we can attach the solver output as a resource.
     tmp = Path(tempfile.mkdtemp())
     for run_row, cfg in zip(runs, configs):
         out_file = tmp / f"out_{run_row.id}.txt"
         fake_external_solver(cfg["amplitude"], cfg["n_steps"], out_file)
-        with Run.resume(CAT_PATH, run_row.id) as run:
+        with cat.resume_run(run_row.id) as run:
             run.attach_resource("solver_output", out_file,
                                 resource_type="solver_output")
 
-    # 3. Register extractors. resource_type matches what we attached.
-    sw.add_extractor("result.final_value", "solver_output", parse_final_value)
-
-    # 4. Harvest — pull observables out of the resources.
+    # Harvest — pull observables out of the resources.
     n = sw.harvest()
     print(f"Harvested {n} run(s); result.final_value is now recorded for each.")
 
