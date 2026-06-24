@@ -43,7 +43,11 @@ def main() -> None:
         with sw_b.run(allow_dirty=True, alpha=0.5, beta=beta) as run:
             run.record("result.score", beta * 7)
 
-    # Group both into one study. Pass sweeps=[...] to populate in one call.
+    # Group both into one study. Two equivalent forms:
+    #   cat.create_study(name=..., sweeps=[a, b])          # one call
+    #   s = cat.create_study(name=...); s.add_sweep(a); s.add_sweep(b)
+    # add_sweep also lets you grow a study over time (e.g. add a sweep that
+    # didn't exist when the study was created).
     study = cat.create_study(
         name="score_calibration",
         description="alpha-scan and beta-scan together; aggregate across both.",
