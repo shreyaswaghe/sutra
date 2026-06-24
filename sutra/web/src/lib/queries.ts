@@ -1,31 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 
-export const qk = {
-  catalogue: ["catalogue"] as const,
-  summary:   ["catalogue", "summary"] as const,
-  sweep:     (uuid: string) => ["sweep", uuid] as const,
-  sweepRuns: (uuid: string) => ["sweep", uuid, "runs"] as const,
-  run:       (uuid: string) => ["run", uuid] as const,
-  studies:   ["studies"] as const,
-  study:     (uuid: string) => ["study", uuid] as const,
-  stale:     ["stale"] as const,
-  lineage:   (uuid: string, direction: "up" | "down") => ["lineage", uuid, direction] as const,
-};
-
 export function useCatalogueSummary() {
-  return useQuery({ queryKey: qk.summary, queryFn: api.summary });
-}
-
-export function useSweep(uuid: string) {
-  return useQuery({ queryKey: qk.sweep(uuid), queryFn: () => api.sweep(uuid) });
-}
-
-export function useSweepRuns(uuid: string) {
-  return useQuery({
-    queryKey: qk.sweepRuns(uuid),
-    queryFn: () => api.sweepRuns(uuid),
-  });
+  return useQuery({ queryKey: ["catalogue", "summary"] as const, queryFn: api.summary });
 }
 
 export function useSweepDetail(uuid: string) {
@@ -34,14 +11,6 @@ export function useSweepDetail(uuid: string) {
     queryFn: () => api.sweepDetail(uuid),
     enabled: !!uuid,
   });
-}
-
-export function useStudy(uuid: string) {
-  return useQuery({ queryKey: qk.study(uuid), queryFn: () => api.study(uuid) });
-}
-
-export function useRun(uuid: string) {
-  return useQuery({ queryKey: qk.run(uuid), queryFn: () => api.run(uuid) });
 }
 
 export function useRunDetail(uuid: string) {
@@ -67,7 +36,7 @@ export function useLineageWalk(
   maxDepth: number = 10,
 ) {
   return useQuery({
-    queryKey: qk.lineage(uuid, direction),
+    queryKey: ["lineage", uuid, direction] as const,
     queryFn: () => api.lineage(uuid, direction, maxDepth),
     enabled: enabled && !!uuid,
   });

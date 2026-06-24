@@ -401,13 +401,8 @@ async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  catalogue: () => jsonFetch<Catalogue>("/api/catalogue"),
   summary:   () => jsonFetch<CatalogueSummary>("/api/catalogue/summary"),
 
-  sweeps:    () =>
-    jsonFetch<Sweep[]>("/api/catalogues/1/sweeps"),   // current catalogue (only one per server)
-  sweep:     (uuid: string) => jsonFetch<Sweep>(`/api/sweeps/${uuid}`),
-  sweepRuns: (uuid: string) => jsonFetch<Run[]>(`/api/sweeps/${uuid}/runs`),
   sweepObservables: (uuid: string) =>
     jsonFetch<Observable[]>(`/api/sweeps/${uuid}/observables`),
   sweepDetail: (uuid: string) =>
@@ -427,7 +422,6 @@ export const api = {
   sweepNamedPlots: (uuid: string) =>
     jsonFetch<NamedPlot[]>(`/api/sweeps/${uuid}/named-plots`),
 
-  run:       (uuid: string) => jsonFetch<Run>(`/api/runs/${uuid}`),
   runDetail: (uuid: string) => jsonFetch<RunDetail>(`/api/runs/${uuid}/detail`),
   resourceDetail: (uuid: string) =>
     jsonFetch<ResourceDetail>(`/api/resources/${uuid}/detail`),
@@ -446,16 +440,6 @@ export const api = {
     return jsonFetch<ResourceListRow[]>(
       `/api/resources${qs ? `?${qs}` : ""}`,
     );
-  },
-
-  studies:   () => jsonFetch<Study[]>("/api/studies"),
-  study:     (uuid: string) => jsonFetch<StudyDetail>(`/api/studies/${uuid}`),
-  createStudy: (body: { name: string; description?: string | null; tags?: Record<string, unknown> }) =>
-    jsonFetch<Study>("/api/studies", { method: "POST", body: JSON.stringify(body) }),
-
-  stale:     (kind?: "run" | "observable_value" | "named_plot") => {
-    const q = kind ? `?kind=${kind}` : "";
-    return jsonFetch<StaleArtifact[]>(`/api/stale${q}`);
   },
 
   lineage: (uuid: string, direction: "up" | "down" = "down", maxDepth = 10) =>

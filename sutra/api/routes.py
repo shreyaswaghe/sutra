@@ -474,11 +474,6 @@ def record_value(run_uuid: str, req: RecordScalarRequest):
     return val
 
 
-@router.get("/runs/{run_id}/values")
-def list_run_values(run_id: int):
-    return _store.list_values_for_run(run_id)
-
-
 @router.get("/runs/{run_uuid}/arrays/{observable_name:path}")
 def get_run_array(run_uuid: str, observable_name: str):
     """Fetch an array-typed observable's data as JSON for inline rendering.
