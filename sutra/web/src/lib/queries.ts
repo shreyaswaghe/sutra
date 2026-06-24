@@ -13,10 +13,20 @@ export function useSweepDetail(uuid: string) {
   });
 }
 
-export function useRunDetail(uuid: string) {
+export function useRunDetail(
+  uuid: string,
+  opts?: { sortBy?: string | null; sortDesc?: boolean; filter?: string | null },
+) {
+  // Keep the queryKey distinct per nav-param set so prev/next sequences
+  // computed under different orderings don't trample each other in cache.
   return useQuery({
-    queryKey: ["run", uuid, "detail"] as const,
-    queryFn: () => api.runDetail(uuid),
+    queryKey: [
+      "run", uuid, "detail",
+      opts?.sortBy ?? null,
+      opts?.sortDesc ? 1 : 0,
+      opts?.filter ?? null,
+    ] as const,
+    queryFn: () => api.runDetail(uuid, opts),
     enabled: !!uuid,
   });
 }

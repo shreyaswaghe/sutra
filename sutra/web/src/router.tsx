@@ -178,10 +178,25 @@ const sweepDetailRoute = createRoute({
   },
 });
 
+export interface RunSearch {
+  /** Sweep table column to order prev/next by (e.g. "p:Re", "o:result.Cd"). */
+  sortBy?: string;
+  sortDesc?: boolean;
+  /** Substring filter — uuid, status, params, scalars, notes. Same as sweep table. */
+  filter?: string;
+}
+
 const runDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/runs/$runUuid",
   component: RunDetailPage,
+  validateSearch: (raw: Record<string, unknown>): RunSearch => {
+    const out: RunSearch = {};
+    if (typeof raw.sortBy === "string" && raw.sortBy) out.sortBy = raw.sortBy;
+    if (raw.sortDesc === true || raw.sortDesc === "1") out.sortDesc = true;
+    if (typeof raw.filter === "string" && raw.filter) out.filter = raw.filter;
+    return out;
+  },
 });
 
 const resourcesIndexRoute = createRoute({

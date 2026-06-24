@@ -362,9 +362,79 @@ def get_run(run_uuid: str):
     return _resolve_run(run_uuid)
 
 
+def _run_nav(
+    run, *, sort_by: str | None, sort_desc: bool, q: str | None
+) -> dict:
+    """Compute prev/next within this run's sweep, honouring the same sort +
+    filter the sweep table is using. Falls back to creation order when no
+    sort_by is supplied."""
+    rows = _store.list_scalar_values_for_sweep(run.sweep_id)
+    # rows have uuid, _run_id, status, **params, **scalars. Index by run id.
+    runs_by_id = {r.id: r for r in _store.list_runs(run.sweep_id)}
+
+    def col(row: dict, key: str):
+        if key == "id":         return row["_run_id"]
+        if key == "uuid":       return row["run_uuid"]
+        if key == "status":     return row.get("status")
+        if key == "bookmarked": return 1 if runs_by_id.get(row["_run_id"]) and runs_by_id[row["_run_id"]].bookmarked else 0
+        if key.startswith("p:"): return row.get(key[2:])
+        if key.startswith("o:"): return row.get(key[2:])
+        return None
+
+    qq = (q or "").strip().lower()
+    if qq:
+        def keep(row: dict) -> bool:
+            run_obj = runs_by_id.get(row["_run_id"])
+            notes = (run_obj.notes or "") if run_obj else ""
+            hay = " ".join([
+                row["run_uuid"], row.get("status") or "",
+                " ".join(f"{k}={v}" for k, v in row.items()
+                         if k not in ("_run_id", "run_uuid", "status")),
+                notes,
+            ]).lower()
+            return qq in hay
+        rows = [r for r in rows if keep(r)]
+
+    if sort_by:
+        def sort_key(row: dict):
+            v = col(row, sort_by)
+            # Nulls sort to the end (matching the sweep table behaviour).
+            null = v is None
+            return (1 if null else 0, v if not null else 0)
+        rows = sorted(rows, key=sort_key, reverse=sort_desc)
+    else:
+        rows = sorted(rows, key=lambda r: r["_run_id"])
+
+    idx = next((i for i, r in enumerate(rows) if r["_run_id"] == run.id), -1)
+    prev_row = rows[idx - 1] if idx > 0 else None
+    next_row = rows[idx + 1] if 0 <= idx < len(rows) - 1 else None
+    prev_run = runs_by_id.get(prev_row["_run_id"]) if prev_row else None
+    next_run = runs_by_id.get(next_row["_run_id"]) if next_row else None
+    return {
+        "prev_id":   prev_run.id if prev_run else None,
+        "prev_uuid": prev_run.uuid if prev_run else None,
+        "next_id":   next_run.id if next_run else None,
+        "next_uuid": next_run.uuid if next_run else None,
+        "index":     idx,
+        "total":     len(rows),
+    }
+
+
 @router.get("/runs/{run_uuid}/detail")
-def run_detail(run_uuid: str):
-    """One-shot payload for the Run Detail page."""
+def run_detail(
+    run_uuid: str,
+    sort_by: str | None = Query(default=None),
+    sort_desc: int = Query(default=0),
+    filter: str | None = Query(default=None),
+):
+    """One-shot payload for the Run Detail page.
+
+    sort_by / sort_desc / filter control the prev/next sequence so left/right
+    nav honours whatever order + filter the user picked on the sweep page.
+    `sort_by` values mirror the sweep table columns: "id" (default), "status",
+    "bookmarked", "p:<param>", "o:<scalar_observable>". `filter` is a
+    case-insensitive substring matched against uuid + status + params +
+    scalars + notes."""
     from ..core.models import ArtifactKind
 
     run = _resolve_run(run_uuid)
@@ -373,21 +443,7 @@ def run_detail(run_uuid: str):
     obs_by_id = {o.id: o for o in observables}
     studies = _store.list_studies_for_sweep(run.sweep_id) if sweep else []
 
-    # Prev/next within the sweep — ordered by id (creation order). Provides
-    # the data needed for "step through runs" navigation in the breadcrumb.
-    sweep_runs = _store.list_runs(run.sweep_id)
-    sorted_runs = sorted(sweep_runs, key=lambda r: r.id)
-    run_index = next((i for i, r in enumerate(sorted_runs) if r.id == run.id), -1)
-    prev_run = sorted_runs[run_index - 1] if run_index > 0 else None
-    next_run = sorted_runs[run_index + 1] if 0 <= run_index < len(sorted_runs) - 1 else None
-    nav = {
-        "prev_id":   prev_run.id if prev_run else None,
-        "prev_uuid": prev_run.uuid if prev_run else None,
-        "next_id":   next_run.id if next_run else None,
-        "next_uuid": next_run.uuid if next_run else None,
-        "index":     run_index,
-        "total":     len(sorted_runs),
-    }
+    nav = _run_nav(run, sort_by=sort_by, sort_desc=bool(sort_desc), q=filter)
 
     values = _store.list_values_for_run(run.id)
     value_payload = []

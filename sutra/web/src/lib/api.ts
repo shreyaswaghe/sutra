@@ -422,7 +422,19 @@ export const api = {
   sweepNamedPlots: (uuid: string) =>
     jsonFetch<NamedPlot[]>(`/api/sweeps/${uuid}/named-plots`),
 
-  runDetail: (uuid: string) => jsonFetch<RunDetail>(`/api/runs/${uuid}/detail`),
+  runDetail: (
+    uuid: string,
+    opts?: { sortBy?: string | null; sortDesc?: boolean; filter?: string | null },
+  ) => {
+    const qs = new URLSearchParams();
+    if (opts?.sortBy)   qs.set("sort_by", opts.sortBy);
+    if (opts?.sortDesc) qs.set("sort_desc", "1");
+    if (opts?.filter)   qs.set("filter", opts.filter);
+    const q = qs.toString();
+    return jsonFetch<RunDetail>(
+      `/api/runs/${uuid}/detail${q ? `?${q}` : ""}`,
+    );
+  },
   resourceDetail: (uuid: string) =>
     jsonFetch<ResourceDetail>(`/api/resources/${uuid}/detail`),
   resources: (filter?: {

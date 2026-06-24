@@ -121,13 +121,21 @@ export function RunLink({
   title,
   onClick,
   resetScroll,
-}: BaseProps & { uuid: string }) {
+  search,
+}: BaseProps & {
+  uuid: string;
+  /** Forwarded to the underlying Link as the search payload. Used to carry
+   *  sweep-page sort/filter state into the run page so its prev/next nav
+   *  honours the same sequence. */
+  search?: Record<string, unknown>;
+}) {
   const ctx = useContextMenu(runMenuItems(uuid));
   return (
     <>
       <Link
         to="/runs/$runUuid"
         params={{ runUuid: uuid }}
+        search={search as never}
         className={className}
         title={title}
         onClick={onClick}

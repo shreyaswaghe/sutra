@@ -463,6 +463,19 @@ function RunsTable({
     });
   }
 
+  // The search payload carried into /runs/$uuid so the run-page prev/next
+  // honours the same order + filter the user just left on this table. Default
+  // values (id-asc, no filter) are dropped so the URL stays clean.
+  const runNavSearch = useMemo(() => {
+    const out: Record<string, unknown> = {};
+    if (sort.dir && (sort.col !== "id" || sort.dir !== "asc")) {
+      out.sortBy = sort.col;
+      if (sort.dir === "desc") out.sortDesc = true;
+    }
+    if (search.trim()) out.filter = search.trim();
+    return out;
+  }, [sort, search]);
+
   const headerCopy = useDblCopy();
 
   const filterOptions: { value: RunFilterKind; label: string }[] = [
@@ -609,6 +622,7 @@ function RunsTable({
                 scalarObs={visibleScalars}
                 ranges={ranges}
                 py={py}
+                navSearch={runNavSearch}
               />
             ))}
           </tbody>
@@ -627,25 +641,41 @@ function RunRow({
   scalarObs,
   ranges,
   py,
+  navSearch,
 }: {
   run: RunRow;
   paramKeys: string[];
   scalarObs: Observable[];
   ranges: Record<string, { min: number; max: number }>;
   py: string;
+  navSearch: Record<string, unknown>;
 }) {
   const navigate = useNavigate();
+  // Same nav params as in-app clicks, but rendered as a query string for the
+  // raw new-tab URL (openInNewTab takes a plain string, not a Link object).
+  const navQs = (() => {
+    const p = new URLSearchParams();
+    if (navSearch.sortBy)   p.set("sortBy", String(navSearch.sortBy));
+    if (navSearch.sortDesc) p.set("sortDesc", "1");
+    if (navSearch.filter)   p.set("filter", String(navSearch.filter));
+    const s = p.toString();
+    return s ? `?${s}` : "";
+  })();
   const ctx = useContextMenu([
     {
       label: "Open run",
       icon: "↵",
       onSelect: () =>
-        navigate({ to: "/runs/$runUuid", params: { runUuid: run.uuid } }),
+        navigate({
+          to: "/runs/$runUuid",
+          params: { runUuid: run.uuid },
+          search: navSearch as never,
+        }),
     },
     {
       label: "Open in new tab",
       icon: "↗",
-      onSelect: () => openInNewTab(`/runs/${run.uuid}`),
+      onSelect: () => openInNewTab(`/runs/${run.uuid}${navQs}`),
       shortcut: "⌘-click",
     },
     { type: "separator" },
@@ -660,9 +690,13 @@ function RunRow({
     const target = e.target as HTMLElement;
     if (target.closest("a, button")) return;
     if (e.metaKey || e.ctrlKey) {
-      openInNewTab(`/runs/${run.uuid}`);
+      openInNewTab(`/runs/${run.uuid}${navQs}`);
     } else {
-      navigate({ to: "/runs/$runUuid", params: { runUuid: run.uuid } });
+      navigate({
+        to: "/runs/$runUuid",
+        params: { runUuid: run.uuid },
+        search: navSearch as never,
+      });
     }
   };
 
@@ -688,6 +722,7 @@ function RunRow({
           <Link
             to="/runs/$runUuid"
             params={{ runUuid: run.uuid }}
+            search={navSearch as never}
             className={cn(
               "text-ink hover:text-accent transition-colors break-all",
               py === "py-px" ? "line-clamp-1" : "line-clamp-2",

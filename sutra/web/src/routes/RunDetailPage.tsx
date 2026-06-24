@@ -1,4 +1,4 @@
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useNavigate as useRouterNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useRunDetail, useLineageWalk } from "@/lib/queries";
 import { StatusDot } from "@/components/StatusDot";
@@ -16,7 +16,12 @@ const ArrayCard = lazy(() =>
 
 export function RunDetailPage() {
   const { runUuid } = useParams({ from: "/runs/$runUuid" });
-  const { data, isLoading, error } = useRunDetail(runUuid);
+  const search = useSearch({ from: "/runs/$runUuid" });
+  const { data, isLoading, error } = useRunDetail(runUuid, {
+    sortBy: search.sortBy,
+    sortDesc: search.sortDesc,
+    filter: search.filter,
+  });
 
   if (isLoading) {
     return <div className="eyebrow text-ink-fade py-12">loading run…</div>;
@@ -53,6 +58,7 @@ export function RunDetailPage() {
         nValues={values.length}
         nResources={resources.length}
         nav={nav}
+        navSearch={search as Record<string, unknown>}
       />
 
       {showTopGrid && (
@@ -156,6 +162,7 @@ function Header({
   nValues,
   nResources,
   nav,
+  navSearch,
 }: {
   run: Run;
   sweep: Sweep;
@@ -163,6 +170,7 @@ function Header({
   nValues: number;
   nResources: number;
   nav: RunNav;
+  navSearch: Record<string, unknown>;
 }) {
   const dur = duration(run.started_at, run.completed_at);
 
@@ -188,7 +196,7 @@ function Header({
         <span className="text-ink">run {run.uuid.slice(4, 12)}</span>
 
         <span className="ml-auto inline-flex items-baseline gap-2 mono text-[10.5px] uppercase tracking-wider normal-case">
-          <RunNavWidget nav={nav} />
+          <RunNavWidget nav={nav} navSearch={navSearch} />
         </span>
       </div>
 
@@ -241,17 +249,49 @@ function Header({
   );
 }
 
-function RunNavWidget({ nav }: { nav: RunNav }) {
-  // Arrow keys are intentionally NOT co-opted for prev/next here — they're
-  // needed for tables, page scroll, and the image lightbox. Use the explicit
-  // ← / → NavArrow buttons in the header instead.
-
+function RunNavWidget({
+  nav,
+  navSearch,
+}: {
+  nav: RunNav;
+  navSearch: Record<string, unknown>;
+}) {
+  const navigate = useRouterNavigate();
+  // Arrow keys are intentionally NOT co-opted for prev/next — they're needed
+  // for tables, page scroll, and the image lightbox. Use the explicit ← / →
+  // buttons here. The buttons preserve scroll AND the sort/filter search
+  // params, so the sequence + position stay stable as you step through runs.
+  const sortBy = navSearch.sortBy as string | undefined;
+  const sortDesc = !!navSearch.sortDesc;
+  const filter = navSearch.filter as string | undefined;
+  const hasNavScope = !!(sortBy || filter);
   return (
     <span className="inline-flex items-baseline gap-3 normal-case">
+      {hasNavScope && (
+        <button
+          type="button"
+          onClick={() =>
+            navigate({
+              to: ".",
+              search: {} as never,
+              replace: true,
+              resetScroll: false,
+            })
+          }
+          className="mono text-[10.5px] tabular text-accent border border-accent/30 bg-accent-tint px-1.5 h-5 inline-flex items-center hover:bg-accent hover:text-paper transition-colors"
+          title="Drop sort/filter — revert to creation-order sequence"
+        >
+          {sortBy ? `↕ ${sortBy}${sortDesc ? " desc" : ""}` : ""}
+          {sortBy && filter ? " · " : ""}
+          {filter ? `“${filter}”` : ""}
+          <span className="ml-1 text-accent/60">×</span>
+        </button>
+      )}
       <NavArrow
         dir="prev"
         targetUuid={nav.prev_uuid}
         title={nav.prev_uuid ? `← prev run · ${nav.prev_uuid}` : "no previous run"}
+        navSearch={navSearch}
       />
       <span className="mono text-[11px] tabular text-ink-soft">
         {nav.index >= 0 ? `${nav.index + 1}` : "?"}
@@ -262,6 +302,7 @@ function RunNavWidget({ nav }: { nav: RunNav }) {
         dir="next"
         targetUuid={nav.next_uuid}
         title={nav.next_uuid ? `next run → · ${nav.next_uuid}` : "no next run"}
+        navSearch={navSearch}
       />
     </span>
   );
@@ -271,10 +312,12 @@ function NavArrow({
   dir,
   targetUuid,
   title,
+  navSearch,
 }: {
   dir: "prev" | "next";
   targetUuid: string | null;
   title: string;
+  navSearch: Record<string, unknown>;
 }) {
   const arrow = dir === "prev" ? "←" : "→";
   if (!targetUuid) {
@@ -294,6 +337,7 @@ function NavArrow({
       className="mono text-[14px] text-ink hover:text-accent transition-colors leading-none"
       title={title}
       resetScroll={false}
+      search={navSearch}
     >
       {arrow}
     </RunLink>
