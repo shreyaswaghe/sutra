@@ -3,6 +3,11 @@ import { useMemo } from "react";
 import { useCatalogueSummary } from "@/lib/queries";
 import { useContextMenu } from "@/components/ContextMenu";
 import { sweepMenuItems } from "@/components/ArtifactLink";
+import {
+  TABLE_DENSITY_PY,
+  TableControls,
+  type TableDensity,
+} from "@/components/TableControls";
 import { StatusBar } from "@/components/StatusBar";
 import { ActivitySpark } from "@/components/ActivitySpark";
 import type { CatalogueSummary } from "@/lib/api";
@@ -43,15 +48,30 @@ function useHomeSearchState() {
     sortCol: SortCol | undefined;
     sortDir: HomeSortDir | undefined;
     study: string | null | undefined;
+    density: "compact" | "dense" | undefined;
+    hide: string[] | undefined;
   }>) => {
     navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false });
   };
+  const density = (search.density ?? "compact") as "compact" | "dense";
+  const hidden = new Set(search.hide ?? []);
   return {
     search: q,
     filter,
     studyFilter,
     view,
     sort: { col: sortCol, dir: sortDir as SortDir },
+    density,
+    hidden,
+    setDensity: (d: "compact" | "dense") =>
+      setUrl({ density: d === "compact" ? undefined : d }),
+    toggleCol: (key: string) => {
+      const next = new Set(hidden);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      setUrl({ hide: next.size ? Array.from(next) : undefined });
+    },
+    showAll: () => setUrl({ hide: undefined }),
     setSearch: (v: string) => setUrl({ q: v ? v : undefined }),
     setFilter: (v: FilterKind) =>
       setUrl({ filter: v === HOME_DEFAULTS.filter ? undefined : v }),
@@ -85,6 +105,8 @@ export function HomePage() {
     studyFilter, setStudyFilter,
     view, setView,
     sort, setSort,
+    density, setDensity,
+    hidden, toggleCol, showAll,
   } = useHomeSearchState();
 
   // All hooks must run on every render. Pull data with defaults so the
@@ -155,6 +177,11 @@ export function HomePage() {
         setView={setView}
         nShown={sortedSweeps.length}
         nTotal={sweeps.length}
+        density={density}
+        setDensity={setDensity}
+        hidden={hidden}
+        toggleCol={toggleCol}
+        showAll={showAll}
       />
 
       {sweeps.length === 0 ? (
@@ -169,6 +196,8 @@ export function HomePage() {
           onStudyClick={(uuid) =>
             setStudyFilter(studyFilter === uuid ? null : uuid)
           }
+          density={density}
+          hidden={hidden}
         />
       ) : (
         <GroupedSweepTable
@@ -181,6 +210,8 @@ export function HomePage() {
           onStudyClick={(uuid) =>
             setStudyFilter(studyFilter === uuid ? null : uuid)
           }
+          density={density}
+          hidden={hidden}
         />
       )}
     </div>
@@ -264,6 +295,11 @@ function Toolbar({
   setView,
   nShown,
   nTotal,
+  density,
+  setDensity,
+  hidden,
+  toggleCol,
+  showAll,
 }: {
   search: string;
   setSearch: (s: string) => void;
@@ -276,7 +312,22 @@ function Toolbar({
   setView: (v: ViewMode) => void;
   nShown: number;
   nTotal: number;
+  density: "compact" | "dense";
+  setDensity: (d: "compact" | "dense") => void;
+  hidden: Set<string>;
+  toggleCol: (k: string) => void;
+  showAll: () => void;
 }) {
+  // Fixed column list for the sweeps table — hideable subset only (name
+  // stays mandatory; spark is grouped with status).
+  const colDefs = [
+    { key: "studies", label: "studies" },
+    { key: "params", label: "params" },
+    { key: "runs", label: "runs" },
+    { key: "status", label: "status" },
+    { key: "spark", label: "activity sparkline" },
+    { key: "stale", label: "stale count" },
+  ];
   const activeStudy = studies.find((s) => s.uuid === studyFilter);
   const filterOptions: { value: FilterKind; label: string }[] = [
     { value: "all",        label: "all" },
@@ -357,6 +408,14 @@ function Toolbar({
       <span className="ml-auto mono text-[11px] text-ink-fade tabular">
         {nShown === nTotal ? `${nTotal}` : `${nShown} / ${nTotal}`}
       </span>
+      <TableControls
+        density={density}
+        onChangeDensity={setDensity}
+        cols={colDefs}
+        hidden={hidden}
+        onToggleColumn={toggleCol}
+        onShowAll={showAll}
+      />
     </div>
   );
 }
@@ -370,6 +429,8 @@ function SweepTable({
   sort,
   onSort,
   onStudyClick,
+  density,
+  hidden,
 }: {
   sweeps: SweepInfo[];
   sweepStudies: Record<number, string[]>;
@@ -377,11 +438,13 @@ function SweepTable({
   sort: { col: SortCol; dir: SortDir };
   onSort: (col: SortCol) => void;
   onStudyClick: (uuid: string) => void;
+  density: TableDensity;
+  hidden: Set<string>;
 }) {
   return (
     <div className="border-y border-rule overflow-x-auto bg-paper">
       <table className="w-full border-collapse">
-        <SweepTableHead sort={sort} onSort={onSort} showStudiesCol />
+        <SweepTableHead sort={sort} onSort={onSort} showStudiesCol hidden={hidden} />
         <tbody>
           {sweeps.length === 0 && <EmptyMatchRow colSpan={8} />}
           {sweeps.map((sw) => (
@@ -393,6 +456,8 @@ function SweepTable({
                 .filter(Boolean)}
               onStudyClick={onStudyClick}
               indent={false}
+              density={density}
+              hidden={hidden}
             />
           ))}
         </tbody>
@@ -408,6 +473,8 @@ function GroupedSweepTable({
   sort,
   onSort,
   onStudyClick,
+  density,
+  hidden,
 }: {
   sweeps: SweepInfo[];
   studies: StudyInfo[];
@@ -416,6 +483,8 @@ function GroupedSweepTable({
   sort: { col: SortCol; dir: SortDir };
   onSort: (col: SortCol) => void;
   onStudyClick: (uuid: string) => void;
+  density: TableDensity;
+  hidden: Set<string>;
 }) {
   // Bucket the visible sweeps by study membership. A sweep in multiple studies
   // appears under each (mirrors the cross-cutting nature of studies).
@@ -450,7 +519,7 @@ function GroupedSweepTable({
   return (
     <div className="border-y border-rule overflow-x-auto bg-paper">
       <table className="w-full border-collapse">
-        <SweepTableHead sort={sort} onSort={onSort} showStudiesCol={false} />
+        <SweepTableHead sort={sort} onSort={onSort} showStudiesCol={false} hidden={hidden} />
         <tbody>
           {sections.length === 0 && <EmptyMatchRow colSpan={7} />}
           {sections.map(({ study, sweeps: bucket }) => {
@@ -469,6 +538,8 @@ function GroupedSweepTable({
                 onStudyClick={onStudyClick}
                 aggCounts={agg}
                 totalRuns={totalRuns}
+                density={density}
+                hidden={hidden}
               />
             );
           })}
@@ -484,12 +555,16 @@ function StudyGroup({
   onStudyClick,
   aggCounts,
   totalRuns,
+  density,
+  hidden,
 }: {
   study: StudyInfo | null;
   sweeps: SweepInfo[];
   onStudyClick: (uuid: string) => void;
   aggCounts: Record<string, number>;
   totalRuns: number;
+  density: TableDensity;
+  hidden: Set<string>;
 }) {
   return (
     <>
@@ -541,6 +616,8 @@ function StudyGroup({
           onStudyClick={onStudyClick}
           indent
           showStudiesCol={false}
+          density={density}
+          hidden={hidden}
         />
       ))}
     </>
@@ -551,10 +628,12 @@ function SweepTableHead({
   sort,
   onSort,
   showStudiesCol,
+  hidden,
 }: {
   sort: { col: SortCol; dir: SortDir };
   onSort: (col: SortCol) => void;
   showStudiesCol: boolean;
+  hidden: Set<string>;
 }) {
   return (
     <thead>
@@ -563,26 +642,36 @@ function SweepTableHead({
         <Th col="name" sort={sort} onClick={onSort} className="text-left pl-2 pr-4">
           sweep
         </Th>
-        {showStudiesCol && (
+        {showStudiesCol && !hidden.has("studies") && (
           <th className="text-left px-3 py-2 font-medium text-[10.5px] text-ink-soft uppercase tracking-wider">
             studies
           </th>
         )}
-        <Th col="params" sort={sort} onClick={onSort} className="text-left px-3">
-          parameters
-        </Th>
-        <Th col="runs" sort={sort} onClick={onSort} className="text-right px-3 w-[80px]">
-          runs
-        </Th>
-        <th className="text-left px-3 py-2 font-medium text-[10.5px] text-ink-soft uppercase tracking-wider w-[200px]">
-          status
-        </th>
-        <th className="text-left px-3 py-2 font-medium text-[10.5px] text-ink-soft uppercase tracking-wider w-[80px]">
-          activity
-        </th>
-        <Th col="stale" sort={sort} onClick={onSort} className="text-right pr-4 pl-3 w-[64px]">
-          stale
-        </Th>
+        {!hidden.has("params") && (
+          <Th col="params" sort={sort} onClick={onSort} className="text-left px-3">
+            parameters
+          </Th>
+        )}
+        {!hidden.has("runs") && (
+          <Th col="runs" sort={sort} onClick={onSort} className="text-right px-3 w-[80px]">
+            runs
+          </Th>
+        )}
+        {!hidden.has("status") && (
+          <th className="text-left px-3 py-2 font-medium text-[10.5px] text-ink-soft uppercase tracking-wider w-[200px]">
+            status
+          </th>
+        )}
+        {!hidden.has("spark") && (
+          <th className="text-left px-3 py-2 font-medium text-[10.5px] text-ink-soft uppercase tracking-wider w-[80px]">
+            activity
+          </th>
+        )}
+        {!hidden.has("stale") && (
+          <Th col="stale" sort={sort} onClick={onSort} className="text-right pr-4 pl-3 w-[64px]">
+            stale
+          </Th>
+        )}
       </tr>
     </thead>
   );
@@ -594,15 +683,20 @@ function SweepTableRow({
   onStudyClick,
   indent,
   showStudiesCol = true,
+  density,
+  hidden,
 }: {
   sweep: SweepInfo;
   studies: StudyInfo[];
   onStudyClick: (uuid: string) => void;
   indent: boolean;
   showStudiesCol?: boolean;
+  density: TableDensity;
+  hidden: Set<string>;
 }) {
   const staleN = sweep.n_stale ?? 0;
   const ctx = useContextMenu(sweepMenuItems(sweep.uuid));
+  const py = TABLE_DENSITY_PY[density];
   return (
     <>
     <tr
@@ -610,7 +704,7 @@ function SweepTableRow({
       className="border-b border-rule hover:bg-paper-2/60 transition-colors group"
     >
       <td className="px-2 text-center text-ink-fade/50">{indent ? "↳" : "·"}</td>
-      <td className="pl-2 pr-4 py-1.5">
+      <td className={cn("pl-2 pr-4", py)}>
         <Link
           to="/sweeps/$sweepUuid"
           params={{ sweepUuid: sweep.uuid }}
@@ -625,8 +719,8 @@ function SweepTableRow({
           </div>
         </Link>
       </td>
-      {showStudiesCol && (
-        <td className="px-3 py-1.5">
+      {showStudiesCol && !hidden.has("studies") && (
+        <td className={cn("px-3", py)}>
           {studies.length === 0 ? (
             <span className="text-ink-fade/50 mono text-[11px]">—</span>
           ) : (
@@ -648,29 +742,39 @@ function SweepTableRow({
           )}
         </td>
       )}
-      <td className="px-3 py-1.5 mono text-[11.5px] text-ink-soft tabular truncate max-w-[28ch]">
-        {sweep.parameter_keys.length === 0 ? (
-          <span className="text-ink-fade italic">—</span>
-        ) : (
-          sweep.parameter_keys.join(" × ")
-        )}
-      </td>
-      <td className="px-3 py-1.5 mono text-[12.5px] tabular text-right text-ink font-medium">
-        {sweep.n_runs}
-      </td>
-      <td className="px-3 py-1.5">
-        <StatusBar counts={sweep.status_counts ?? {}} />
-      </td>
-      <td className="px-3 py-1.5 text-ink-soft">
-        <ActivitySpark timestamps={sweep.run_timestamps ?? []} />
-      </td>
-      <td className="pr-4 pl-3 py-1.5 mono text-[12px] tabular text-right">
-        {staleN > 0 ? (
-          <span className="text-accent font-medium">{staleN}</span>
-        ) : (
-          <span className="text-ink-fade/50">—</span>
-        )}
-      </td>
+      {!hidden.has("params") && (
+        <td className={cn("px-3 mono text-[11.5px] text-ink-soft tabular truncate max-w-[28ch]", py)}>
+          {sweep.parameter_keys.length === 0 ? (
+            <span className="text-ink-fade italic">—</span>
+          ) : (
+            sweep.parameter_keys.join(" × ")
+          )}
+        </td>
+      )}
+      {!hidden.has("runs") && (
+        <td className={cn("px-3 mono text-[12.5px] tabular text-right text-ink font-medium", py)}>
+          {sweep.n_runs}
+        </td>
+      )}
+      {!hidden.has("status") && (
+        <td className={cn("px-3", py)}>
+          <StatusBar counts={sweep.status_counts ?? {}} />
+        </td>
+      )}
+      {!hidden.has("spark") && (
+        <td className={cn("px-3 text-ink-soft", py)}>
+          <ActivitySpark timestamps={sweep.run_timestamps ?? []} />
+        </td>
+      )}
+      {!hidden.has("stale") && (
+        <td className={cn("pr-4 pl-3 mono text-[12px] tabular text-right", py)}>
+          {staleN > 0 ? (
+            <span className="text-accent font-medium">{staleN}</span>
+          ) : (
+            <span className="text-ink-fade/50">—</span>
+          )}
+        </td>
+      )}
     </tr>
     {ctx.menu}
     </>

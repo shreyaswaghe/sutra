@@ -9,6 +9,11 @@ import {
   openInNewTab,
   useContextMenu,
 } from "@/components/ContextMenu";
+import {
+  TABLE_DENSITY_PY,
+  TableControls,
+  type TableDensity,
+} from "@/components/TableControls";
 
 /** Catalogue-wide resource browser. Filter chips for sweep / study / type;
  *  text query matches name or type substring. State lives in the URL so
@@ -105,6 +110,27 @@ export function ResourcesIndexPage() {
       )
     : allStudies;
 
+  // Table controls: density + column visibility, both URL-driven.
+  const density = (search.density ?? "compact") as TableDensity;
+  const hidden = useMemo(() => new Set(search.hide ?? []), [search.hide]);
+  const setDensity = (d: TableDensity) =>
+    update({ density: d === "compact" ? undefined : d });
+  const toggleCol = (key: string) => {
+    const next = new Set(hidden);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    update({ hide: next.size ? Array.from(next) : undefined });
+  };
+  const showAll = () => update({ hide: undefined });
+  const colDefs = [
+    { key: "type", label: "type" },
+    { key: "size", label: "size" },
+    { key: "sweep", label: "sweep" },
+    { key: "run", label: "producing run" },
+    { key: "created", label: "created" },
+    { key: "download", label: "download link" },
+  ];
+
   return (
     <div className="space-y-6">
       <Masthead nResources={data?.length ?? null} />
@@ -121,6 +147,14 @@ export function ResourcesIndexPage() {
         onChangeType={(v) => update({ type: v ?? undefined })}
         onChangeQ={(v) => update({ q: v ? v : undefined })}
       />
+      <TableControls
+        density={density}
+        onChangeDensity={setDensity}
+        cols={colDefs}
+        hidden={hidden}
+        onToggleColumn={toggleCol}
+        onShowAll={showAll}
+      />
       {isLoading && (
         <div className="eyebrow text-ink-fade py-12">loading resources…</div>
       )}
@@ -134,7 +168,9 @@ export function ResourcesIndexPage() {
           No resources match these filters.
         </div>
       )}
-      {data && data.length > 0 && <ResourceTable rows={data} />}
+      {data && data.length > 0 && (
+        <ResourceTable rows={data} density={density} hidden={hidden} />
+      )}
     </div>
   );
 }
@@ -313,24 +349,37 @@ function TypeChip({
 
 // ─── Table ───────────────────────────────────────────────────────────────────
 
-function ResourceTable({ rows }: { rows: ResourceListRow[] }) {
+function ResourceTable({
+  rows,
+  density,
+  hidden,
+}: {
+  rows: ResourceListRow[];
+  density: TableDensity;
+  hidden: Set<string>;
+}) {
   return (
     <div className="border border-rule overflow-x-auto">
       <table className="w-full border-collapse">
         <thead>
           <tr className="border-b border-rule bg-paper-2/50">
             <Th>name</Th>
-            <Th>type</Th>
-            <Th align="right">size</Th>
-            <Th>sweep</Th>
-            <Th>producing run</Th>
-            <Th align="right">created</Th>
-            <Th />
+            {!hidden.has("type") && <Th>type</Th>}
+            {!hidden.has("size") && <Th align="right">size</Th>}
+            {!hidden.has("sweep") && <Th>sweep</Th>}
+            {!hidden.has("run") && <Th>producing run</Th>}
+            {!hidden.has("created") && <Th align="right">created</Th>}
+            {!hidden.has("download") && <Th />}
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
-            <ResourceRow key={row.resource.uuid} row={row} />
+            <ResourceRow
+              key={row.resource.uuid}
+              row={row}
+              density={density}
+              hidden={hidden}
+            />
           ))}
         </tbody>
       </table>
@@ -338,8 +387,17 @@ function ResourceTable({ rows }: { rows: ResourceListRow[] }) {
   );
 }
 
-function ResourceRow({ row }: { row: ResourceListRow }) {
+function ResourceRow({
+  row,
+  density,
+  hidden,
+}: {
+  row: ResourceListRow;
+  density: TableDensity;
+  hidden: Set<string>;
+}) {
   const { resource, run, sweep } = row;
+  const py = TABLE_DENSITY_PY[density];
   const ctx = useContextMenu([
     {
       label: "Open resource",
@@ -397,7 +455,7 @@ function ResourceRow({ row }: { row: ResourceListRow }) {
         {...ctx.triggerProps}
         className="border-b border-rule last:border-b-0 hover:bg-paper-2/60"
       >
-        <Td>
+        <Td py={py}>
           <Link
             to="/resources/$resourceUuid"
             params={{ resourceUuid: resource.uuid }}
@@ -407,53 +465,65 @@ function ResourceRow({ row }: { row: ResourceListRow }) {
             {resource.name}
           </Link>
         </Td>
-        <Td>
-          <span className="mono text-[11.5px] text-ink-soft">
-            {resource.resource_type}
-          </span>
-        </Td>
-        <Td align="right" mono>
-          {fmtBytes(resource.file_size)}
-        </Td>
-        <Td>
-          {sweep ? (
-            <Link
-              to="/sweeps/$sweepUuid"
-              params={{ sweepUuid: sweep.uuid }}
-              className="text-ink hover:text-accent transition-colors text-[12px]"
+        {!hidden.has("type") && (
+          <Td py={py}>
+            <span className="mono text-[11.5px] text-ink-soft">
+              {resource.resource_type}
+            </span>
+          </Td>
+        )}
+        {!hidden.has("size") && (
+          <Td align="right" mono py={py}>
+            {fmtBytes(resource.file_size)}
+          </Td>
+        )}
+        {!hidden.has("sweep") && (
+          <Td py={py}>
+            {sweep ? (
+              <Link
+                to="/sweeps/$sweepUuid"
+                params={{ sweepUuid: sweep.uuid }}
+                className="text-ink hover:text-accent transition-colors text-[12px]"
+              >
+                {sweep.name}
+              </Link>
+            ) : (
+              <span className="text-ink-fade italic">—</span>
+            )}
+          </Td>
+        )}
+        {!hidden.has("run") && (
+          <Td py={py}>
+            {run ? (
+              <Link
+                to="/runs/$runUuid"
+                params={{ runUuid: run.uuid }}
+                className="mono text-[11.5px] text-ink hover:text-accent transition-colors"
+                title={run.uuid}
+              >
+                {fmtRunParams(run.parameters)}
+              </Link>
+            ) : (
+              <span className="text-ink-fade italic">—</span>
+            )}
+          </Td>
+        )}
+        {!hidden.has("created") && (
+          <Td align="right" mono py={py}>
+            {fmtRelativeDate(resource.created_at)}
+          </Td>
+        )}
+        {!hidden.has("download") && (
+          <Td py={py}>
+            <a
+              href={`/api/resources/${resource.uuid}/download`}
+              className="mono text-[11px] uppercase tracking-wider text-ink-fade hover:text-accent transition-colors"
+              download
             >
-              {sweep.name}
-            </Link>
-          ) : (
-            <span className="text-ink-fade italic">—</span>
-          )}
-        </Td>
-        <Td>
-          {run ? (
-            <Link
-              to="/runs/$runUuid"
-              params={{ runUuid: run.uuid }}
-              className="mono text-[11.5px] text-ink hover:text-accent transition-colors"
-              title={run.uuid}
-            >
-              {fmtRunParams(run.parameters)}
-            </Link>
-          ) : (
-            <span className="text-ink-fade italic">—</span>
-          )}
-        </Td>
-        <Td align="right" mono>
-          {fmtRelativeDate(resource.created_at)}
-        </Td>
-        <Td>
-          <a
-            href={`/api/resources/${resource.uuid}/download`}
-            className="mono text-[11px] uppercase tracking-wider text-ink-fade hover:text-accent transition-colors"
-            download
-          >
-            download
-          </a>
-        </Td>
+              download
+            </a>
+          </Td>
+        )}
       </tr>
       {ctx.menu}
     </>
@@ -483,15 +553,18 @@ function Td({
   children,
   align,
   mono,
+  py = "py-1.5",
 }: {
   children: React.ReactNode;
   align?: "right";
   mono?: boolean;
+  py?: string;
 }) {
   return (
     <td
       className={cn(
-        "px-3 py-1.5",
+        "px-3",
+        py,
         align === "right" ? "text-right" : "text-left",
         mono && "mono text-[11.5px] tabular text-ink-soft",
       )}

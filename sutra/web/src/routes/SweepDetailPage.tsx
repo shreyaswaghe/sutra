@@ -4,6 +4,7 @@ import { useSweepDetail } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
 import { StatusDot } from "@/components/StatusDot";
 import { CopyButton } from "@/components/CopyButton";
+import { useNavigate as useNavigateRouter, useSearch } from "@tanstack/react-router";
 import { SweepBacklinks } from "@/components/SweepBacklinks";
 import { VisualComparisonGrid } from "@/components/VisualComparisonGrid";
 import {
@@ -11,6 +12,11 @@ import {
   openInNewTab,
   useContextMenu,
 } from "@/components/ContextMenu";
+import {
+  TABLE_DENSITY_PY,
+  TableControls,
+  type TableDensity,
+} from "@/components/TableControls";
 
 // Plotly is heavy — only fetch the array-overlay chunk on sweep pages that
 // actually have array_1d observables.
@@ -341,6 +347,45 @@ function RunsTable({
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<RunFilterKind>("all");
 
+  // Density + per-column visibility persist via URL so reloads + shared links
+  // restore the same column set + row height.
+  const urlSearch = useSearch({ from: "/sweeps/$sweepUuid" });
+  const navUrl = useNavigateRouter({ from: "/sweeps/$sweepUuid" });
+  const density: TableDensity = urlSearch.density ?? "compact";
+  const hidden = useMemo(() => new Set(urlSearch.hide ?? []), [urlSearch.hide]);
+  const setDensity = (d: TableDensity) =>
+    navUrl({
+      search: (prev) => ({ ...prev, density: d === "compact" ? undefined : d }),
+      replace: true,
+      resetScroll: false,
+    });
+  const toggleCol = (key: string) => {
+    const next = new Set(hidden);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    navUrl({
+      search: (prev) => ({ ...prev, hide: next.size ? Array.from(next) : undefined }),
+      replace: true,
+      resetScroll: false,
+    });
+  };
+  const showAll = () =>
+    navUrl({
+      search: (prev) => ({ ...prev, hide: undefined }),
+      replace: true,
+      resetScroll: false,
+    });
+  const colDefs = useMemo(
+    () => [
+      ...paramKeys.map((p) => ({ key: `p:${p}`, label: p, group: "params" })),
+      ...scalarObs.map((o) => ({ key: `o:${o.name}`, label: o.name, group: "scalars" })),
+    ],
+    [paramKeys, scalarObs],
+  );
+  const visibleParams = paramKeys.filter((p) => !hidden.has(`p:${p}`));
+  const visibleScalars = scalarObs.filter((o) => !hidden.has(`o:${o.name}`));
+  const py = TABLE_DENSITY_PY[density];
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return runs.filter((r) => {
@@ -485,11 +530,21 @@ function RunsTable({
         </div>
 
         {nonScalarObs.length > 0 && (
-          <span className="ml-auto eyebrow text-ink-fade">
+          <span className="eyebrow text-ink-fade">
             {nonScalarObs.length} non-scalar observable
             {nonScalarObs.length === 1 ? "" : "s"} — open a run to view
           </span>
         )}
+        <div className="ml-auto">
+          <TableControls
+            density={density}
+            onChangeDensity={setDensity}
+            cols={colDefs}
+            hidden={hidden}
+            onToggleColumn={toggleCol}
+            onShowAll={showAll}
+          />
+        </div>
       </div>
 
       <div className="overflow-x-auto border-y border-rule">
@@ -505,7 +560,7 @@ function RunsTable({
               <Th col="status" sort={sort} onClick={clickHeader} className="text-left px-3 w-[110px]">
                 status
               </Th>
-              {paramKeys.map((p) => (
+              {visibleParams.map((p) => (
                 <Th
                   key={p}
                   col={`p:${p}`}
@@ -521,7 +576,7 @@ function RunsTable({
                   {p}
                 </Th>
               ))}
-              {scalarObs.map((o) => (
+              {visibleScalars.map((o) => (
                 <Th
                   key={o.id}
                   col={`o:${o.name}`}
@@ -539,11 +594,11 @@ function RunsTable({
               ))}
             </tr>
           </thead>
-          <tbody className="mono text-[12.5px] tabular">
+          <tbody className={cn("mono text-[12.5px] tabular", py)}>
             {sorted.length === 0 && (
               <tr>
                 <td
-                  colSpan={3 + paramKeys.length + scalarObs.length}
+                  colSpan={3 + visibleParams.length + visibleScalars.length}
                   className="text-center py-12 text-ink-fade italic"
                 >
                   no runs yet — invoke{" "}
@@ -555,9 +610,10 @@ function RunsTable({
               <RunRow
                 key={r.id}
                 run={r}
-                paramKeys={paramKeys}
-                scalarObs={scalarObs}
+                paramKeys={visibleParams}
+                scalarObs={visibleScalars}
                 ranges={ranges}
+                py={py}
               />
             ))}
           </tbody>
@@ -575,11 +631,13 @@ function RunRow({
   paramKeys,
   scalarObs,
   ranges,
+  py,
 }: {
   run: RunRow;
   paramKeys: string[];
   scalarObs: Observable[];
   ranges: Record<string, { min: number; max: number }>;
+  py: string;
 }) {
   const navigate = useNavigate();
   const ctx = useContextMenu([
@@ -631,7 +689,7 @@ function RunRow({
             <span className="opacity-40">·</span>
           )}
         </td>
-        <td className="pl-3 pr-6 py-1.5">
+        <td className={cn("pl-3 pr-6", py)}>
           <Link
             to="/runs/$runUuid"
             params={{ runUuid: run.uuid }}
@@ -641,7 +699,7 @@ function RunRow({
             {run.uuid.slice(0, 16)}…
           </Link>
         </td>
-        <td className="px-3 py-1.5">
+        <td className={cn("px-3", py)}>
           <StatusDot status={run.status} />
         </td>
         {paramKeys.map((p) => (
@@ -649,6 +707,7 @@ function RunRow({
             key={p}
             value={run.parameters[p]}
             range={ranges[`p:${p}`]}
+            py={py}
           />
         ))}
         {scalarObs.map((o) => (
@@ -656,6 +715,7 @@ function RunRow({
             key={o.id}
             value={run.scalars[o.name]}
             range={ranges[`o:${o.name}`]}
+            py={py}
           />
         ))}
       </tr>
@@ -671,9 +731,11 @@ function RunRow({
 function ValueCell({
   value,
   range,
+  py = "py-1.5",
 }: {
   value: unknown;
   range: { min: number; max: number } | undefined;
+  py?: string;
 }) {
   const missing = value === undefined || value === null || value === "";
   const numeric = typeof value === "number" && Number.isFinite(value);
@@ -685,7 +747,8 @@ function ValueCell({
   return (
     <td
       className={cn(
-        "relative px-3 py-1.5 text-right",
+        "relative px-3 text-right",
+        py,
         missing ? "text-ink-fade/50" : "text-ink",
       )}
     >

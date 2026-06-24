@@ -41,6 +41,10 @@ export interface HomeSearch {
   sortDir?: HomeSortDir;
   /** UUID of the study to scope the catalogue view to. null = all sweeps. */
   study?: string | null;
+  /** Sweeps-table row density. */
+  density?: "compact" | "dense";
+  /** Column keys hidden in the sweeps table. */
+  hide?: string[];
 }
 
 export const HOME_DEFAULTS: Required<HomeSearch> = {
@@ -50,6 +54,8 @@ export const HOME_DEFAULTS: Required<HomeSearch> = {
   sortCol: "name",
   sortDir: "asc",
   study: null,
+  density: "compact",
+  hide: [],
 };
 
 const HOME_FILTERS: HomeFilter[] = [
@@ -59,6 +65,11 @@ const HOME_VIEWS: HomeView[] = ["flat", "grouped"];
 const HOME_SORT_COLS: HomeSortCol[] = ["name", "params", "runs", "stale"];
 
 export interface SweepSearch {
+  /** Runs-table row density. */
+  density?: "compact" | "dense";
+  /** Column keys hidden in the runs table. Param keys are prefixed `p:`,
+   *  scalars `o:`, fixed columns by their internal key (e.g. "status"). */
+  hide?: string[];
   /** Names of array_1d observables to hide in the array overlay grid. */
   arrHide?: string[];
   /** Per-observable color-by override, keyed by observable name. */
@@ -121,6 +132,11 @@ const homeRoute = createRoute({
       out.sortDir = raw.sortDir;
     }
     if (typeof raw.study === "string" && raw.study) out.study = raw.study;
+    if (raw.density === "compact" || raw.density === "dense") out.density = raw.density;
+    if (Array.isArray(raw.hide)) {
+      const list = (raw.hide as unknown[]).filter((v): v is string => typeof v === "string");
+      if (list.length) out.hide = list;
+    }
     return out;
   },
 });
@@ -131,6 +147,11 @@ const sweepDetailRoute = createRoute({
   component: SweepDetailPage,
   validateSearch: (raw: Record<string, unknown>): SweepSearch => {
     const out: SweepSearch = {};
+    if (raw.density === "compact" || raw.density === "dense") out.density = raw.density;
+    if (Array.isArray(raw.hide)) {
+      const list = (raw.hide as unknown[]).filter((v): v is string => typeof v === "string");
+      if (list.length) out.hide = list;
+    }
     if (Array.isArray(raw.arrHide)) {
       const list = (raw.arrHide as unknown[]).filter((v): v is string => typeof v === "string");
       if (list.length) out.arrHide = list;
@@ -173,9 +194,16 @@ const resourcesIndexRoute = createRoute({
       study?: string;
       type?: string;
       q?: string;
+      density?: "compact" | "dense";
+      hide?: string[];
     } = {};
     if (typeof raw.sweep === "string" && raw.sweep) out.sweep = raw.sweep;
     if (typeof raw.study === "string" && raw.study) out.study = raw.study;
+    if (raw.density === "compact" || raw.density === "dense") out.density = raw.density;
+    if (Array.isArray(raw.hide)) {
+      const list = (raw.hide as unknown[]).filter((v): v is string => typeof v === "string");
+      if (list.length) out.hide = list;
+    }
     if (typeof raw.type === "string" && raw.type) out.type = raw.type;
     if (typeof raw.q === "string" && raw.q) out.q = raw.q;
     return out;
