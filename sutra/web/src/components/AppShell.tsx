@@ -20,7 +20,12 @@ function TopBar() {
   const summary = useCatalogueSummary();
   const cat = summary.data?.catalogue;
   const stale = summary.data?.stale.total ?? 0;
+  const staleByKind = summary.data?.stale.by_kind ?? {};
   const path = useRouterState({ select: (s) => s.location.pathname });
+  const staleTooltip = Object.entries(staleByKind)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${k}: ${n}`)
+    .join("\n") || `${stale} stale artifacts`;
 
   return (
     <header className="border-b border-rule bg-paper">
@@ -52,10 +57,15 @@ function TopBar() {
 
         <div className="ml-auto flex items-center gap-4 text-[12px]">
           {stale > 0 && (
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 mono text-[11px] text-accent bg-accent-tint">
+            <Link
+              to="/"
+              search={{ filter: "stale" }}
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 mono text-[11px] text-accent bg-accent-tint hover:bg-accent hover:text-paper transition-colors"
+              title={`${staleTooltip}\n\nClick to filter sweeps to stale-only`}
+            >
               <span className="block w-1.5 h-1.5 bg-accent" />
               {stale} stale
-            </span>
+            </Link>
           )}
           <span className="mono text-[11px] text-ink-fade">
             {summary.isLoading ? "···" : `n=${summary.data?.sweeps.length ?? 0}`}
