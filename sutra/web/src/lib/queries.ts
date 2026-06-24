@@ -68,3 +68,11 @@ export function useSweepNamedPlots(sweepId: number) {
     queryFn: () => api.sweepNamedPlots(sweepId),
   });
 }
+
+export function useSweepVisuals(sweepId: number, observableName: string | null) {
+  return useQuery({
+    queryKey: ["sweep", sweepId, "visuals", observableName] as const,
+    queryFn: () => api.sweepVisuals(sweepId, observableName as string),
+    enabled: !!observableName,
+  });
+}

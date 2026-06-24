@@ -5,6 +5,7 @@ import { StatusBar } from "@/components/StatusBar";
 import { StatusDot } from "@/components/StatusDot";
 import { CopyButton } from "@/components/CopyButton";
 import { SweepBacklinks } from "@/components/SweepBacklinks";
+import { VisualComparisonGrid } from "@/components/VisualComparisonGrid";
 import type { Observable, RunRow } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { fmtNumber } from "@/lib/notation";
@@ -60,6 +61,7 @@ export function SweepDetailPage() {
         scalarObs={scalarObs}
         nonScalarObs={nonScalarObs}
       />
+      <VisualComparisonGrid sweepId={sweep.id} observables={observables} />
       <SweepBacklinks sweepId={sweep.id} />
     </div>
   );

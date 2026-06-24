@@ -375,21 +375,36 @@ def list_run_visuals(run_id: int):
 
 @router.get("/sweeps/{sweep_id}/visuals/{observable_name:path}")
 def list_sweep_visuals(sweep_id: int, observable_name: str):
-    """Return per-run visual data for one observable across an entire sweep."""
+    """Return per-run visual data for one observable across an entire sweep.
+
+    For dtype=image_set, each cell carries the ordered list of frames
+    (index, resource_id, label) so the comparison grid can render a synced
+    scrubber across cells.
+    """
     pairs = _store.list_visual_values_for_sweep(sweep_id, observable_name)
     obs_row = _store.get_observable_by_name(sweep_id, observable_name)
     dtype = obs_row.dtype.value if obs_row and hasattr(obs_row.dtype, "value") else "image"
+    is_set = dtype == "image_set"
     result = []
     for val, run in pairs:
         res = _store.get_resource(val.resource_id) if val.resource_id else None
-        result.append({
+        cell = {
+            "run_id": run.id,
             "run_uuid": run.uuid,
             "parameters": run.parameters,
             "obs_value_id": val.id,
             "dtype": dtype,
             "resource_id": val.resource_id,
             "resource_uuid": res.uuid if res else None,
-        })
+            "frames": None,
+        }
+        if is_set:
+            members = _store.list_image_set_members(val.id)
+            cell["frames"] = [
+                {"index": m.index, "resource_id": m.resource_id, "label": m.label}
+                for m in members
+            ]
+        result.append(cell)
     return result
 
 

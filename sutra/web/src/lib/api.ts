@@ -196,6 +196,18 @@ export interface NamedPlotDetail extends NamedPlot {
   observables: Observable[];
 }
 
+export interface VisualCell {
+  run_id: number;
+  run_uuid: string;
+  parameters: Record<string, number | string | boolean | null>;
+  obs_value_id: number;
+  dtype: "image" | "image_set" | "video";
+  resource_id: number | null;
+  resource_uuid: string | null;
+  /** Non-null only when dtype === "image_set". Ordered by index. */
+  frames: { index: number; resource_id: number; label: string | null }[] | null;
+}
+
 export interface Resource {
   id: number;
   uuid: string;
@@ -314,6 +326,10 @@ export const api = {
   sweepRuns: (id: number) => jsonFetch<Run[]>(`/api/sweeps/${id}/runs`),
   sweepObservables: (id: number) => jsonFetch<Observable[]>(`/api/sweeps/${id}/observables`),
   sweepDetail: (id: number) => jsonFetch<SweepDetail>(`/api/sweeps/${id}/detail`),
+  sweepVisuals: (id: number, observableName: string) =>
+    jsonFetch<VisualCell[]>(
+      `/api/sweeps/${id}/visuals/${encodeURIComponent(observableName)}`,
+    ),
 
   run:       (id: number) => jsonFetch<Run>(`/api/runs/${id}`),
   runDetail: (id: number) => jsonFetch<RunDetail>(`/api/runs/${id}/detail`),
