@@ -1,8 +1,25 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useSweepVisuals } from "@/lib/queries";
 import type { Observable, VisualCell } from "@/lib/api";
 import { cn } from "@/lib/utils";
+
+/** Read + write the visual-comparison slice of the sweep page's URL state.
+ *  See ArrayOverlayPlot for the matching pattern on its own slice. */
+function useVizSearch() {
+  const search = useSearch({ from: "/sweeps/$sweepUuid" });
+  const navigate = useNavigate({ from: "/sweeps/$sweepUuid" });
+  const set = (patch: Partial<{
+    vizObs: string | undefined;
+    vizRow: string | undefined;
+    vizCol: string | undefined;
+    vizSlices: Record<string, string | null> | undefined;
+    vizFrame: number | undefined;
+  }>) => {
+    navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
+  };
+  return { search, set };
+}
 
 /**
  * Comparison grid over an image / image_set observable, laid out by the
@@ -20,13 +37,21 @@ export function VisualComparisonGrid({
     () => observables.filter((o) => o.dtype === "image" || o.dtype === "image_set"),
     [observables],
   );
-  const [selected, setSelected] = useState<string | null>(
-    visualObs[0]?.name ?? null,
-  );
-  useEffect(() => {
-    // Re-pick a default if observables load in after mount.
-    if (!selected && visualObs.length > 0) setSelected(visualObs[0].name);
-  }, [visualObs, selected]);
+  const { search, set } = useVizSearch();
+  const defaultObs = visualObs[0]?.name ?? null;
+  const selected = search.vizObs ?? defaultObs;
+  const setSelected = (name: string) => {
+    // Picking the default again clears the URL key so the bar stays tidy.
+    // Switching observable also resets row/col/slices/frame because they
+    // reference the previous observable's parameter taxonomy.
+    set({
+      vizObs: name === defaultObs ? undefined : name,
+      vizRow: undefined,
+      vizCol: undefined,
+      vizSlices: undefined,
+      vizFrame: undefined,
+    });
+  };
 
   if (visualObs.length === 0) return null;
 
@@ -103,28 +128,43 @@ function Grid({
   cells: VisualCell[];
   observable: Observable;
 }) {
+  const { search, set } = useVizSearch();
+
   // ── Parameter taxonomy ──────────────────────────────────────────────────
   // Distinct values per parameter, sorted numerically when possible. Used
   // by every downstream control so all of them agree on order.
   const { paramKeys, distinct } = useMemo(() => buildParamIndex(cells), [cells]);
 
   // ── Axis pickers ────────────────────────────────────────────────────────
-  // Initial axes default to whichever pair has the most distinct values.
+  // URL overrides the inferred defaults. We track the inferred values
+  // separately so swapping back to them clears the URL keys.
   const inferred = useMemo(() => inferAxes(cells, distinct), [cells, distinct]);
-  const [rowParam, setRowParam] = useState<string | null>(inferred.rowParam);
-  const [colParam, setColParam] = useState<string | null>(inferred.colParam);
+  const rowParam = search.vizRow ?? inferred.rowParam;
+  const colParam = search.vizCol ?? inferred.colParam;
+  const setRowParam = (p: string | null) =>
+    set({ vizRow: p && p !== inferred.rowParam ? p : undefined });
+  const setColParam = (p: string | null) =>
+    set({ vizCol: p && p !== inferred.colParam ? p : undefined });
 
   // ── Slice state ─────────────────────────────────────────────────────────
-  // Every parameter gets an initial "slice value" — defaulting to the first
-  // distinct value so 3+ param grids show one clean slice on first load.
-  // null means "all" (include every value; collisions get an n=K badge).
-  // We keep entries for axis params too so swapping axes restores prior
-  // slice picks without losing them.
-  const [slices, setSlices] = useState<Record<string, string | null>>(() => {
+  // Default = each parameter pinned to its first distinct value; URL keys
+  // hold only the user's deviations from those defaults so URLs stay short.
+  // null = "all" (collisions get an n=K badge).
+  const sliceOverrides = search.vizSlices ?? {};
+  const slices = useMemo(() => {
     const s: Record<string, string | null> = {};
-    for (const p of paramKeys) s[p] = distinct[p][0] ?? null;
+    for (const p of paramKeys) {
+      s[p] = p in sliceOverrides ? sliceOverrides[p] : (distinct[p][0] ?? null);
+    }
     return s;
-  });
+  }, [paramKeys, distinct, sliceOverrides]);
+  const setSliceValue = (param: string, v: string | null) => {
+    const defaultV = distinct[param][0] ?? null;
+    const next: Record<string, string | null> = { ...sliceOverrides };
+    if (v === defaultV) delete next[param];
+    else next[param] = v;
+    set({ vizSlices: Object.keys(next).length > 0 ? next : undefined });
+  };
 
   const otherParams = paramKeys.filter((p) => p !== rowParam && p !== colParam);
 
@@ -174,7 +214,9 @@ function Grid({
   const maxFrames = isSet
     ? Math.max(0, ...cells.map((c) => (c.frames?.length ?? 0)))
     : 0;
-  const [frameIdx, setFrameIdx] = useState(0);
+  const frameIdx = Math.min(search.vizFrame ?? 0, Math.max(0, maxFrames - 1));
+  const setFrameIdx = (i: number) =>
+    set({ vizFrame: i > 0 ? i : undefined });
   const sampleFrames = isSet
     ? (cells.find((c) => (c.frames?.length ?? 0) === maxFrames)?.frames ?? [])
     : [];
@@ -234,7 +276,7 @@ function Grid({
           params={otherParams}
           distinct={distinct}
           slices={slices}
-          onChange={(p, v) => setSlices((s) => ({ ...s, [p]: v }))}
+          onChange={setSliceValue}
         />
       )}
       {isSet && maxFrames > 1 && (

@@ -16,6 +16,82 @@ interface RouterContext {
   queryClient: QueryClient;
 }
 
+// ─── URL search schemas ──────────────────────────────────────────────────────
+// Page-level view state lives in the URL so reloads, deep links, and shared
+// URLs all reopen to the same configuration. Each schema is hand-validated
+// (no Zod dependency) and tolerant of missing / mistyped values — anything
+// unparseable falls back to a sensible default rather than throwing.
+
+export type HomeFilter = "all" | "stale" | "running" | "failed" | "completed";
+export type HomeView = "flat" | "grouped";
+export type HomeSortCol = "name" | "params" | "runs" | "stale";
+export type HomeSortDir = "asc" | "desc";
+
+// Every field is optional so <Link to="..."> without `search` keeps working
+// and the URL stays clean of default-valued keys. Centralize defaults in
+// HOME_DEFAULTS / SWEEP_DEFAULTS below; consumers should call
+// useHomeSearch / useSweepSearch which fill them in.
+export interface HomeSearch {
+  q?: string;
+  filter?: HomeFilter;
+  view?: HomeView;
+  sortCol?: HomeSortCol;
+  sortDir?: HomeSortDir;
+  /** UUID of the study to scope the catalogue view to. null = all sweeps. */
+  study?: string | null;
+}
+
+export const HOME_DEFAULTS: Required<HomeSearch> = {
+  q: "",
+  filter: "all",
+  view: "flat",
+  sortCol: "name",
+  sortDir: "asc",
+  study: null,
+};
+
+const HOME_FILTERS: HomeFilter[] = [
+  "all", "stale", "running", "failed", "completed",
+];
+const HOME_VIEWS: HomeView[] = ["flat", "grouped"];
+const HOME_SORT_COLS: HomeSortCol[] = ["name", "params", "runs", "stale"];
+
+export interface SweepSearch {
+  /** Array overlay observable name (e.g. "result.convergence"). */
+  arrObs?: string;
+  /** Color-by parameter for the array overlay (e.g. "aoa"). */
+  arrColor?: string;
+  /** Force log-y for the array overlay. undefined = use the auto-log heuristic. */
+  arrLog?: boolean;
+  /** Visual-comparison observable. */
+  vizObs?: string;
+  /** Row axis parameter for the visual-comparison grid. */
+  vizRow?: string;
+  /** Column axis parameter for the visual-comparison grid. */
+  vizCol?: string;
+  /** Per-parameter slice value. Each entry is the chosen value; null = "all".
+   *  Only meaningful for params not currently on a grid axis. */
+  vizSlices?: Record<string, string | null>;
+  /** Frame index for image_set visual observables. */
+  vizFrame?: number;
+}
+
+export const SWEEP_DEFAULTS = {
+  arrLog: undefined as boolean | undefined,
+  vizFrame: 0,
+} as const;
+
+function parseSlices(value: unknown): Record<string, string | null> {
+  // Accept the same JSON-ish shape we emit; ignore anything else.
+  if (!value || typeof value !== "object") return {};
+  const out: Record<string, string | null> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof v === "string") out[k] = v;
+    else if (v === null) out[k] = null;
+  }
+  return out;
+}
+
 const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: () => (
     <AppShell>
@@ -28,12 +104,45 @@ const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   component: HomePage,
+  validateSearch: (raw: Record<string, unknown>): HomeSearch => {
+    const out: HomeSearch = {};
+    if (typeof raw.q === "string" && raw.q) out.q = raw.q;
+    if (typeof raw.filter === "string" && HOME_FILTERS.includes(raw.filter as HomeFilter)) {
+      out.filter = raw.filter as HomeFilter;
+    }
+    if (typeof raw.view === "string" && HOME_VIEWS.includes(raw.view as HomeView)) {
+      out.view = raw.view as HomeView;
+    }
+    if (typeof raw.sortCol === "string" && HOME_SORT_COLS.includes(raw.sortCol as HomeSortCol)) {
+      out.sortCol = raw.sortCol as HomeSortCol;
+    }
+    if (raw.sortDir === "asc" || raw.sortDir === "desc") {
+      out.sortDir = raw.sortDir;
+    }
+    if (typeof raw.study === "string" && raw.study) out.study = raw.study;
+    return out;
+  },
 });
 
 const sweepDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sweeps/$sweepUuid",
   component: SweepDetailPage,
+  validateSearch: (raw: Record<string, unknown>): SweepSearch => {
+    const out: SweepSearch = {};
+    if (typeof raw.arrObs === "string" && raw.arrObs) out.arrObs = raw.arrObs;
+    if (typeof raw.arrColor === "string" && raw.arrColor) out.arrColor = raw.arrColor;
+    if (raw.arrLog === true || raw.arrLog === false) out.arrLog = raw.arrLog;
+    if (typeof raw.vizObs === "string" && raw.vizObs) out.vizObs = raw.vizObs;
+    if (typeof raw.vizRow === "string" && raw.vizRow) out.vizRow = raw.vizRow;
+    if (typeof raw.vizCol === "string" && raw.vizCol) out.vizCol = raw.vizCol;
+    const slices = parseSlices(raw.vizSlices);
+    if (Object.keys(slices).length > 0) out.vizSlices = slices;
+    if (typeof raw.vizFrame === "number" && raw.vizFrame > 0) {
+      out.vizFrame = Math.max(0, Math.floor(raw.vizFrame));
+    }
+    return out;
+  },
 });
 
 const runDetailRoute = createRoute({

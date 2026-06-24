@@ -1,38 +1,89 @@
-import { Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { useMemo } from "react";
 import { useCatalogueSummary } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
 import { ActivitySpark } from "@/components/ActivitySpark";
 import type { CatalogueSummary } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { useSticky } from "@/lib/useSticky";
+import {
+  HOME_DEFAULTS,
+  type HomeFilter as FilterKind,
+  type HomeSortCol as SortCol,
+  type HomeSortDir,
+  type HomeView as ViewMode,
+} from "@/router";
 
 type SweepInfo = CatalogueSummary["sweeps"][number];
 type StudyInfo  = CatalogueSummary["studies"][number];
 
-type SortDir = "asc" | "desc" | null;
-type SortCol = "name" | "params" | "runs" | "stale";
+// Local SortDir keeps the null option that means "unsorted" — the URL
+// schema can't represent null without bloating the type, so internally
+// we map null→default and default→omit-from-URL.
+type SortDir = HomeSortDir | null;
 
-type FilterKind = "all" | "stale" | "running" | "failed" | "completed";
-
-type ViewMode = "flat" | "grouped";
+/** All home-page view state, lifted from useSticky into the URL. Sweep
+ *  filter / study scope / view mode / sort are now shareable. */
+function useHomeSearchState() {
+  const search = useSearch({ from: "/" });
+  const navigate = useNavigate({ from: "/" });
+  // Reading: URL → component value, with defaults applied centrally.
+  const view = (search.view ?? HOME_DEFAULTS.view) as ViewMode;
+  const filter = (search.filter ?? HOME_DEFAULTS.filter) as FilterKind;
+  const studyFilter = search.study ?? null;
+  const q = search.q ?? "";
+  const sortCol = (search.sortCol ?? HOME_DEFAULTS.sortCol) as SortCol;
+  const sortDir = (search.sortDir ?? HOME_DEFAULTS.sortDir) as HomeSortDir;
+  // Writing: omit keys that equal the default so the URL stays clean.
+  const setUrl = (patch: Partial<{
+    q: string | undefined;
+    filter: FilterKind | undefined;
+    view: ViewMode | undefined;
+    sortCol: SortCol | undefined;
+    sortDir: HomeSortDir | undefined;
+    study: string | null | undefined;
+  }>) => {
+    navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
+  };
+  return {
+    search: q,
+    filter,
+    studyFilter,
+    view,
+    sort: { col: sortCol, dir: sortDir as SortDir },
+    setSearch: (v: string) => setUrl({ q: v ? v : undefined }),
+    setFilter: (v: FilterKind) =>
+      setUrl({ filter: v === HOME_DEFAULTS.filter ? undefined : v }),
+    setStudyFilter: (v: string | null) => setUrl({ study: v ?? undefined }),
+    setView: (v: ViewMode) =>
+      setUrl({ view: v === HOME_DEFAULTS.view ? undefined : v }),
+    setSort: (nextOrFn:
+      | { col: SortCol; dir: SortDir }
+      | ((cur: { col: SortCol; dir: SortDir }) => { col: SortCol; dir: SortDir })) => {
+      const cur = { col: sortCol, dir: sortDir as SortDir };
+      const next = typeof nextOrFn === "function" ? nextOrFn(cur) : nextOrFn;
+      // Treat null sortDir (= unsorted) as the URL default.
+      const dirForUrl: HomeSortDir | undefined =
+        next.dir === null
+          ? undefined
+          : next.dir === HOME_DEFAULTS.sortDir
+            ? undefined
+            : next.dir;
+      const colForUrl: SortCol | undefined =
+        next.col === HOME_DEFAULTS.sortCol ? undefined : next.col;
+      setUrl({ sortCol: colForUrl, sortDir: dirForUrl });
+    },
+  };
+}
 
 export function HomePage() {
   const { data, isLoading, error } = useCatalogueSummary();
-  // Search is ephemeral — don't persist (otherwise a query you forgot keeps
-  // hiding rows after a page reload).
-  const [search, setSearch] = useState("");
-  // View preferences persist across navigation + tab reloads.
-  const [filter, setFilter] = useSticky<FilterKind>("sutra:home:filter", "all");
-  const [studyFilter, setStudyFilter] = useSticky<string | null>(
-    "sutra:home:studyFilter",
-    null,
-  );
-  const [view, setView] = useSticky<ViewMode>("sutra:home:view", "flat");
-  const [sort, setSort] = useSticky<{ col: SortCol; dir: SortDir }>(
-    "sutra:home:sort",
-    { col: "name", dir: "asc" },
-  );
+  const {
+    search, setSearch,
+    filter, setFilter,
+    studyFilter, setStudyFilter,
+    view, setView,
+    sort, setSort,
+  } = useHomeSearchState();
 
   // All hooks must run on every render. Pull data with defaults so the
   // useMemo-based filter/sort hooks below never see undefined.
@@ -114,7 +165,7 @@ export function HomePage() {
           sort={sort}
           onSort={clickHeader}
           onStudyClick={(uuid) =>
-            setStudyFilter((cur) => (cur === uuid ? null : uuid))
+            setStudyFilter(studyFilter === uuid ? null : uuid)
           }
         />
       ) : (
@@ -126,7 +177,7 @@ export function HomePage() {
           sort={sort}
           onSort={clickHeader}
           onStudyClick={(uuid) =>
-            setStudyFilter((cur) => (cur === uuid ? null : uuid))
+            setStudyFilter(studyFilter === uuid ? null : uuid)
           }
         />
       )}
