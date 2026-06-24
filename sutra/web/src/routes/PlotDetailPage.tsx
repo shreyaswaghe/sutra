@@ -40,10 +40,15 @@ export function PlotDetailPage() {
     navigate({
       search: (prev) => ({ ...prev, ghost: JSON.stringify(rest) }),
       replace: true,
+      resetScroll: false,
     });
   };
   const clearGhost = () =>
-    navigate({ search: (prev) => ({ ...prev, ghost: undefined }), replace: true });
+    navigate({
+      search: (prev) => ({ ...prev, ghost: undefined }),
+      replace: true,
+      resetScroll: false,
+    });
 
   const colsAndConfig = useMemo(() => {
     if (!data) return null;
