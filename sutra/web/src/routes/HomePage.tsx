@@ -44,7 +44,7 @@ function useHomeSearchState() {
     sortDir: HomeSortDir | undefined;
     study: string | null | undefined;
   }>) => {
-    navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
+    navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false });
   };
   return {
     search: q,

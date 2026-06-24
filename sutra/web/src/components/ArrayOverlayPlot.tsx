@@ -17,7 +17,7 @@ function useArrayOverlaySearch() {
   const search = useSearch({ from: "/sweeps/$sweepUuid" });
   const navigate = useNavigate({ from: "/sweeps/$sweepUuid" });
   const set = (patch: Partial<{ arrObs: string | undefined; arrColor: string | undefined; arrLog: boolean | undefined }>) => {
-    navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
+    navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false });
   };
   return { search, set };
 }

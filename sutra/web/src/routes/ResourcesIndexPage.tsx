@@ -37,7 +37,7 @@ export function ResourcesIndexPage() {
   });
 
   const update = (patch: Partial<typeof search>) => {
-    navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
+    navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false });
   };
 
   // Sweep / study are bidirectionally constrained. Picking a sweep that the

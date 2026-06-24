@@ -17,7 +17,7 @@ function useVizSearch() {
     vizSlices: Record<string, string | null> | undefined;
     vizFrame: number | undefined;
   }>) => {
-    navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true });
+    navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false });
   };
   return { search, set };
 }
