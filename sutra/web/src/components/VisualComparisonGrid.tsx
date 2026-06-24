@@ -1,6 +1,6 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { RunLink } from "@/components/ArtifactLink";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useSweepVisuals } from "@/lib/queries";
 import type { Observable, VisualCell } from "@/lib/api";
 import { cn } from "@/lib/utils";

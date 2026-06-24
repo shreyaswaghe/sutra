@@ -1,4 +1,4 @@
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useParams } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useRunDetail, useLineageWalk } from "@/lib/queries";
 import { StatusDot } from "@/components/StatusDot";
