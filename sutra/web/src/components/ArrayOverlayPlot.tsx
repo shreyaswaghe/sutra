@@ -1,26 +1,11 @@
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
 import Plotly from "plotly.js-cartesian-dist-min";
 import createPlotComponent from "react-plotly.js/factory";
 import { useTheme } from "@/lib/theme";
 import { useSweepArrays } from "@/lib/queries";
 import type { Observable, SweepArrayBatch } from "@/lib/api";
 import { cn } from "@/lib/utils";
-
-/**
- * Single hook to read + write the array-overlay slice of the sweep page's
- * URL state. Centralising the navigate({search}) plumbing here keeps the
- * call sites short and means the "replace: true" decision lives in one
- * place — we never want a legend click to be a browser-back step.
- */
-function useArrayOverlaySearch() {
-  const search = useSearch({ from: "/sweeps/$sweepUuid" });
-  const navigate = useNavigate({ from: "/sweeps/$sweepUuid" });
-  const set = (patch: Partial<{ arrObs: string | undefined; arrColor: string | undefined; arrLog: boolean | undefined }>) => {
-    navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false });
-  };
-  return { search, set };
-}
 
 const Plot = createPlotComponent(Plotly);
 
@@ -54,16 +39,7 @@ export function ArrayOverlayPlot({
     () => observables.filter((o) => o.dtype === "array_1d"),
     [observables],
   );
-  const { search, set } = useArrayOverlaySearch();
-  // URL field is the canonical source; default to the first available
-  // observable so the page renders something on first load (no URL noise
-  // until the user actually picks a different one).
-  const selected = search.arrObs ?? arrayObs[0]?.name ?? null;
-  const setSelected = (name: string) =>
-    set({ arrObs: name === arrayObs[0]?.name ? undefined : name });
-
   if (arrayObs.length === 0) return null;
-  const obs = arrayObs.find((o) => o.name === selected) ?? arrayObs[0];
 
   return (
     <section>
@@ -71,27 +47,18 @@ export function ArrayOverlayPlot({
         <h2 className="mono text-[10.5px] uppercase tracking-[0.14em] font-semibold text-ink">
           Array overlay
         </h2>
+        <span className="mono text-[10.5px] text-ink-fade tabular">
+          [{arrayObs.length}]
+        </span>
         <span className="ml-auto text-[11.5px] text-ink-fade italic">
           One trace per run. Color by a parameter to read patterns.
         </span>
       </header>
-      <div className="mb-3 flex items-center gap-2 flex-wrap">
-        <span className="mono text-[11px] text-ink-fade uppercase tracking-wider">
-          observable
-        </span>
-        <select
-          value={obs.name}
-          onChange={(e) => setSelected(e.target.value)}
-          className="mono text-[12px] bg-paper border border-rule px-2 py-0.5 hover:border-ink-soft focus:border-accent outline-none"
-        >
-          {arrayObs.map((o) => (
-            <option key={o.name} value={o.name}>
-              {o.name}
-            </option>
-          ))}
-        </select>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        {arrayObs.map((obs) => (
+          <Body key={obs.name} sweepUuid={sweepUuid} observable={obs} />
+        ))}
       </div>
-      <Body sweepUuid={sweepUuid} observable={obs} />
     </section>
   );
 }
@@ -129,7 +96,6 @@ function Body({
 function OverlayChart({ batch }: { batch: SweepArrayBatch }) {
   const colors = useThemeColors();
   const navigate = useNavigate();
-  const { search, set } = useArrayOverlaySearch();
   const paramKeys = useMemo(
     () => Object.keys(batch.runs[0]?.parameters ?? {}),
     [batch.runs],
@@ -147,9 +113,9 @@ function OverlayChart({ batch }: { batch: SweepArrayBatch }) {
     );
     return ranked.find((k) => distinct[k].size > 1) ?? null;
   }, [paramKeys, batch.runs]);
-  const colorBy = search.arrColor ?? inferredColorBy;
-  const setColorBy = (next: string | null) =>
-    set({ arrColor: next && next !== inferredColorBy ? next : undefined });
+  const [colorOverride, setColorOverride] = useState<string | null | undefined>(undefined);
+  const colorBy = colorOverride === undefined ? inferredColorBy : colorOverride;
+  const setColorBy = (next: string | null) => setColorOverride(next);
 
   // Bucket runs by color-by value so each bucket maps to one palette slot.
   // The same value across multiple runs shares a color & a legend entry.
@@ -214,15 +180,21 @@ function OverlayChart({ batch }: { batch: SweepArrayBatch }) {
     return { traces, autoLog };
   }, [batch.runs, colorBy]);
 
-  // URL stores an explicit override only; undefined means "use the heuristic"
-  // so the auto-log flip continues to work when data shifts.
-  const yLog = search.arrLog ?? autoLog;
+  // undefined = use the heuristic so auto-log keeps working when data shifts.
+  const [logOverride, setLogOverride] = useState<boolean | undefined>(undefined);
+  const yLog = logOverride ?? autoLog;
   const setYLog = (next: boolean) =>
-    set({ arrLog: next === autoLog ? undefined : next });
+    setLogOverride(next === autoLog ? undefined : next);
 
   return (
     <div className="border border-rule bg-paper">
       <header className="flex items-center gap-3 px-3 py-1.5 border-b border-rule bg-paper-2/40 flex-wrap">
+        <span
+          className="mono text-[12px] text-ink font-medium truncate"
+          title={batch.observable.name}
+        >
+          {batch.observable.name}
+        </span>
         <label className="inline-flex items-center gap-1.5 mono text-[11px]">
           <span className="text-ink-fade uppercase tracking-wider">color by</span>
           <select

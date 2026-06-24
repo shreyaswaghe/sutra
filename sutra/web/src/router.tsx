@@ -59,12 +59,6 @@ const HOME_VIEWS: HomeView[] = ["flat", "grouped"];
 const HOME_SORT_COLS: HomeSortCol[] = ["name", "params", "runs", "stale"];
 
 export interface SweepSearch {
-  /** Array overlay observable name (e.g. "result.convergence"). */
-  arrObs?: string;
-  /** Color-by parameter for the array overlay (e.g. "aoa"). */
-  arrColor?: string;
-  /** Force log-y for the array overlay. undefined = use the auto-log heuristic. */
-  arrLog?: boolean;
   /** Visual-comparison observable. */
   vizObs?: string;
   /** Row axis parameter for the visual-comparison grid. */
@@ -79,7 +73,6 @@ export interface SweepSearch {
 }
 
 export const SWEEP_DEFAULTS = {
-  arrLog: undefined as boolean | undefined,
   vizFrame: 0,
 } as const;
 
@@ -132,9 +125,6 @@ const sweepDetailRoute = createRoute({
   component: SweepDetailPage,
   validateSearch: (raw: Record<string, unknown>): SweepSearch => {
     const out: SweepSearch = {};
-    if (typeof raw.arrObs === "string" && raw.arrObs) out.arrObs = raw.arrObs;
-    if (typeof raw.arrColor === "string" && raw.arrColor) out.arrColor = raw.arrColor;
-    if (raw.arrLog === true || raw.arrLog === false) out.arrLog = raw.arrLog;
     if (typeof raw.vizObs === "string" && raw.vizObs) out.vizObs = raw.vizObs;
     if (typeof raw.vizRow === "string" && raw.vizRow) out.vizRow = raw.vizRow;
     if (typeof raw.vizCol === "string" && raw.vizCol) out.vizCol = raw.vizCol;
