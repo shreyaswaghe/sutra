@@ -1,9 +1,9 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { useRunDetail } from "@/lib/queries";
+import { useRunDetail, useLineageWalk } from "@/lib/queries";
 import { StatusDot } from "@/components/StatusDot";
 import { CopyButton } from "@/components/CopyButton";
-import type { ArtifactEdgeRow, Resource, Run, RunNav, RunValue, Study, Sweep } from "@/lib/api";
+import type { ArtifactEdgeRow, ArtifactKind, LineageEdge, Resource, Run, RunNav, RunValue, Study, Sweep } from "@/lib/api";
 import { fmtNumber } from "@/lib/notation";
 import { cn } from "@/lib/utils";
 
@@ -100,15 +100,20 @@ export function RunDetailPage() {
         </Section>
       )}
 
-      {(lineage_up.length > 0 || lineage_down.length > 0) && (
-        <Section
-          title="Lineage"
-          count={lineage_up.length + lineage_down.length}
-          note="Direct edges only — see /api/lineage for full traversal."
-        >
-          <LineagePanel up={lineage_up} down={lineage_down} />
-        </Section>
-      )}
+      {/* Lineage always renders — observable values produced by this run
+          show up as synthetic "produced" rows even when no explicit edge
+          was recorded, so the panel is never empty for a completed run. */}
+      <Section
+        title="Lineage"
+        count={lineage_up.length + lineage_down.length + values.length}
+      >
+        <LineagePanel
+          runUuid={runUuid}
+          up={lineage_up}
+          down={lineage_down}
+          values={values}
+        />
+      </Section>
 
       {run.notes && (
         <Section title="Notes">
@@ -469,16 +474,16 @@ function VisualsList({ visuals }: { visuals: RunValue[] }) {
               <span className="mono text-[10px] uppercase tracking-wider text-accent">stale</span>
             )}
           </div>
-          {v.dtype === "image" && v.resource_id !== null && (
+          {v.dtype === "image" && v.resource_uuid && (
             <img
-              src={`/api/resources/${v.resource_id}/download`}
+              src={`/api/resources/${v.resource_uuid}/download`}
               alt={v.observable_name}
               className="max-w-md border border-rule"
             />
           )}
-          {v.dtype === "video" && v.resource_id !== null && (
+          {v.dtype === "video" && v.resource_uuid && (
             <video
-              src={`/api/resources/${v.resource_id}/download`}
+              src={`/api/resources/${v.resource_uuid}/download`}
               controls
               className="max-w-md border border-rule"
             />
@@ -495,18 +500,25 @@ function VisualsList({ visuals }: { visuals: RunValue[] }) {
 function ImageSetStrip({
   members,
 }: {
-  members: { index: number; resource_id: number; label: string | null }[];
+  members: {
+    index: number;
+    resource_id: number;
+    resource_uuid: string | null;
+    label: string | null;
+  }[];
 }) {
   return (
     <div className="overflow-x-auto">
       <div className="flex gap-2 pb-1">
         {members.map((m) => (
           <figure key={m.index} className="flex-none">
-            <img
-              src={`/api/resources/${m.resource_id}/download`}
-              alt={m.label ?? `frame ${m.index}`}
-              className="block h-32 border border-rule"
-            />
+            {m.resource_uuid && (
+              <img
+                src={`/api/resources/${m.resource_uuid}/download`}
+                alt={m.label ?? `frame ${m.index}`}
+                className="block h-32 border border-rule"
+              />
+            )}
             {m.label && (
               <figcaption className="mono text-[10.5px] text-ink-fade text-center mt-1 tabular">
                 {m.label}
@@ -536,7 +548,16 @@ function ResourcesTable({ resources }: { resources: Resource[] }) {
         <tbody>
           {resources.map((r) => (
             <tr key={r.uuid} className="border-b border-rule last:border-b-0">
-              <td className="px-3 py-1.5 mono text-[12px] text-ink">{r.name}</td>
+              <td className="px-3 py-1.5 mono text-[12px] text-ink">
+                <Link
+                  to="/resources/$resourceUuid"
+                  params={{ resourceUuid: r.uuid }}
+                  className="hover:text-accent transition-colors"
+                  title={r.uuid}
+                >
+                  {r.name}
+                </Link>
+              </td>
               <td className="px-3 py-1.5 mono text-[11.5px] text-ink-soft">
                 {r.resource_type}
               </td>
@@ -545,7 +566,7 @@ function ResourcesTable({ resources }: { resources: Resource[] }) {
               </td>
               <td className="px-3 py-1.5">
                 <a
-                  href={`/api/resources/${r.id}/download`}
+                  href={`/api/resources/${r.uuid}/download`}
                   className="mono text-[11px] uppercase tracking-wider text-ink-fade hover:text-accent transition-colors"
                   download
                 >
@@ -562,59 +583,341 @@ function ResourcesTable({ resources }: { resources: Resource[] }) {
 
 // ─── Lineage ─────────────────────────────────────────────────────────────────
 
+/** Edge-shaped row covering both real ArtifactEdges and the synthetic
+ *  "produced" rows we mint from observable values (which don't get explicit
+ *  edges in the current schema — the run.id FK is implicit lineage). */
+interface LineageRow {
+  key: string;
+  relation: string;
+  role: string | null;
+  otherKind: ArtifactKind;
+  otherUuid: string | null;
+  otherName: string;
+  /** Optional inline detail — e.g. a scalar value, a unit, a resource size. */
+  detail: string | null;
+}
+
 function LineagePanel({
+  runUuid,
   up,
   down,
+  values,
 }: {
+  runUuid: string;
   up: ArtifactEdgeRow[];
   down: ArtifactEdgeRow[];
+  values: RunValue[];
 }) {
+  const [expanded, setExpanded] = useState<null | "up" | "down">(null);
+  const walk = useLineageWalk(
+    runUuid,
+    expanded ?? "down",
+    expanded !== null,
+  );
+  const upstreamRows: LineageRow[] = up.map((e) => ({
+    key: `edge-${e.id}`,
+    relation: e.relation,
+    role: e.role,
+    otherKind: e.other_kind,
+    otherUuid: e.other_uuid,
+    otherName: e.other_name ?? `${e.other_kind}#${e.parent_id}`,
+    detail: e.name,
+  }));
+  const downstreamRows: LineageRow[] = [
+    ...down.map((e) => ({
+      key: `edge-${e.id}`,
+      relation: e.relation,
+      role: e.role,
+      otherKind: e.other_kind,
+      otherUuid: e.other_uuid,
+      otherName: e.other_name ?? `${e.other_kind}#${e.child_id}`,
+      detail: e.name,
+    })),
+    // Synthetic rows for observable values: each scalar / array / image the
+    // run recorded is a downstream "produced" artifact even when the
+    // staleness engine never minted an explicit edge for it.
+    ...values.map<LineageRow>((v) => ({
+      key: `value-${v.value_uuid}`,
+      relation: "produced",
+      role: v.stage,
+      otherKind: "observable_value",
+      otherUuid: v.value_uuid,
+      otherName: v.observable_name,
+      detail:
+        v.scalar_value !== null
+          ? `${fmtNumber(v.scalar_value)}${v.unit ? ` ${v.unit}` : ""}`
+          : v.dtype,
+    })),
+  ];
+
   return (
-    <div className="grid grid-cols-2 gap-6">
-      <LineageColumn title="upstream" edges={up} direction="from" />
-      <LineageColumn title="downstream" edges={down} direction="to" />
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <LineageColumn
+          title="upstream"
+          rows={upstreamRows}
+          empty="No explicit upstream edges. Resources used as inputs would appear here."
+          expanded={expanded === "up"}
+          onExpand={() => setExpanded(expanded === "up" ? null : "up")}
+        />
+        <LineageColumn
+          title="downstream"
+          rows={downstreamRows}
+          empty="No produced artifacts yet."
+          expanded={expanded === "down"}
+          onExpand={() => setExpanded(expanded === "down" ? null : "down")}
+        />
+      </div>
+      {expanded && (
+        <FullLineageTree
+          direction={expanded}
+          edges={walk.data?.edges ?? null}
+          isLoading={walk.isLoading}
+          error={walk.error}
+        />
+      )}
     </div>
+  );
+}
+
+// Multi-hop lineage tree — collapsible expansion of LineagePanel. Hits
+// /api/lineage which already enriches each node with uuid + display_name.
+// Renders edges grouped by depth so the user can see a 2-hop or 3-hop reach
+// at a glance ("this run's mesh → observable → 4 plots").
+function FullLineageTree({
+  direction,
+  edges,
+  isLoading,
+  error,
+}: {
+  direction: "up" | "down";
+  edges: LineageEdge[] | null;
+  isLoading: boolean;
+  error: unknown;
+}) {
+  if (isLoading) {
+    return (
+      <div className="border border-rule px-3 py-2 text-[12px] text-ink-fade italic">
+        walking lineage…
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="border border-rule px-3 py-2 mono text-[12px] text-accent">
+        Could not walk lineage.
+      </div>
+    );
+  }
+  if (!edges || edges.length === 0) {
+    return (
+      <div className="border border-rule px-3 py-2 text-[12px] text-ink-fade italic">
+        No multi-hop {direction === "up" ? "ancestors" : "descendants"}.
+      </div>
+    );
+  }
+  // Edges already arrive depth-sorted from the BFS. We just need them grouped
+  // for visual indentation.
+  const byDepth = new Map<number, LineageEdge[]>();
+  for (const e of edges) {
+    const arr = byDepth.get(e.depth) ?? [];
+    arr.push(e);
+    byDepth.set(e.depth, arr);
+  }
+  const depths = [...byDepth.keys()].sort((a, b) => a - b);
+  return (
+    <div className="border border-rule">
+      <div className="px-3 py-1.5 border-b border-rule bg-paper-2/40 flex items-baseline gap-2">
+        <span className="eyebrow text-ink-soft">
+          full {direction === "up" ? "upstream" : "downstream"} reach
+        </span>
+        <span className="mono text-[10.5px] text-ink-fade tabular">
+          [{edges.length}]
+        </span>
+        <span className="ml-auto mono text-[10px] text-ink-fade tabular">
+          max depth {depths[depths.length - 1] ?? 0}
+        </span>
+      </div>
+      <ul>
+        {depths.flatMap((depth) =>
+          byDepth.get(depth)!.map((e) => (
+            <LineageWalkRow key={`${e.edge_id}-${e.id}`} edge={e} />
+          )),
+        )}
+      </ul>
+    </div>
+  );
+}
+
+function LineageWalkRow({ edge }: { edge: LineageEdge }) {
+  const badge = KIND_BADGE[edge.kind as ArtifactKind];
+  const label = edge.display_name ?? `${edge.kind}#${edge.id}`;
+  const inner = (
+    <span
+      className={cn(
+        "serif text-[13px] font-medium leading-tight",
+        edge.uuid && edge.kind === "named_plot"
+          ? "text-accent hover:text-ink"
+          : edge.uuid
+            ? "text-ink hover:text-accent"
+            : "text-ink",
+      )}
+    >
+      {label}
+    </span>
+  );
+  const linked =
+    edge.uuid && edge.kind === "run" ? (
+      <Link to="/runs/$runUuid" params={{ runUuid: edge.uuid }}>{inner}</Link>
+    ) : edge.uuid && edge.kind === "resource" ? (
+      <Link to="/resources/$resourceUuid" params={{ resourceUuid: edge.uuid }}>
+        {inner}
+      </Link>
+    ) : edge.uuid && edge.kind === "named_plot" ? (
+      <Link to="/plots/$plotId" params={{ plotId: edge.uuid }}>{inner}</Link>
+    ) : (
+      inner
+    );
+  return (
+    <li
+      className="px-3 py-1.5 border-b border-rule last:border-b-0 flex items-baseline gap-2.5"
+      style={{ paddingLeft: `${12 + (edge.depth - 1) * 14}px` }}
+    >
+      <span className="mono text-[9.5px] text-ink-fade tabular w-6">
+        d{edge.depth}
+      </span>
+      <span
+        className={cn(
+          "mono text-[9.5px] uppercase tracking-wider px-1 py-0.5 border leading-none",
+          badge?.cls,
+        )}
+      >
+        {badge?.label ?? edge.kind}
+      </span>
+      <span className="mono text-[10px] uppercase tracking-wider text-ink-fade">
+        {edge.relation}
+      </span>
+      {linked}
+    </li>
   );
 }
 
 function LineageColumn({
   title,
-  edges,
-  direction,
+  rows,
+  empty,
+  expanded,
+  onExpand,
 }: {
   title: string;
-  edges: ArtifactEdgeRow[];
-  direction: "from" | "to";
+  rows: LineageRow[];
+  empty: string;
+  expanded: boolean;
+  onExpand: () => void;
 }) {
   return (
     <div className="border border-rule">
-      <div className="px-3 py-1.5 eyebrow text-ink-soft border-b border-rule bg-paper-2/40">
-        {title} ({edges.length})
+      <div className="flex items-baseline gap-2 px-3 py-1.5 border-b border-rule bg-paper-2/40">
+        <span className="eyebrow text-ink-soft">{title}</span>
+        <span className="mono text-[10.5px] text-ink-fade tabular">
+          [{rows.length}]
+        </span>
+        <button
+          onClick={onExpand}
+          className={cn(
+            "ml-auto mono text-[10px] uppercase tracking-wider transition-colors",
+            expanded ? "text-accent" : "text-ink-fade hover:text-ink",
+          )}
+          title="Walk lineage multiple hops"
+        >
+          {expanded ? "hide full" : "show full"}
+        </button>
       </div>
-      {edges.length === 0 ? (
-        <div className="px-3 py-3 text-[12px] text-ink-fade italic">(none)</div>
+      {rows.length === 0 ? (
+        <div className="px-3 py-3 text-[12px] text-ink-fade italic">
+          {empty}
+        </div>
       ) : (
         <ul>
-          {edges.map((e) => {
-            const other = direction === "from"
-              ? `${e.parent_kind} #${e.parent_id}`
-              : `${e.child_kind} #${e.child_id}`;
-            return (
-              <li
-                key={e.id}
-                className="px-3 py-1.5 mono text-[11.5px] border-b border-rule last:border-b-0 flex items-baseline gap-2"
-              >
-                <span className="text-ink-fade uppercase tracking-wider text-[10px]">
-                  {e.relation}
-                </span>
-                <span className="text-ink">{other}</span>
-                {e.name && <span className="text-ink-fade">· {e.name}</span>}
-              </li>
-            );
-          })}
+          {rows.map((r) => (
+            <LineageRowItem key={r.key} row={r} />
+          ))}
         </ul>
       )}
     </div>
+  );
+}
+
+const KIND_BADGE: Record<ArtifactKind, { label: string; cls: string }> = {
+  run: { label: "run", cls: "text-ink bg-paper-2 border-rule" },
+  resource: { label: "res", cls: "text-ink bg-paper-2 border-rule" },
+  observable_value: { label: "obs", cls: "text-ink bg-paper-2 border-rule" },
+  named_plot: { label: "plot", cls: "text-accent bg-accent-tint border-accent/30" },
+};
+
+function LineageRowItem({ row }: { row: LineageRow }) {
+  const badge = KIND_BADGE[row.otherKind];
+  const inner = (
+    <span
+      className={cn(
+        "serif text-[13px] font-medium leading-tight",
+        row.otherUuid && row.otherKind === "named_plot"
+          ? "text-accent hover:text-ink"
+          : row.otherUuid
+            ? "text-ink hover:text-accent"
+            : "text-ink",
+      )}
+    >
+      {row.otherName}
+    </span>
+  );
+  // Only named_plots and (eventually) resources have a detail page worth
+  // linking to. Observable values share the run; runs have their own page.
+  const linked =
+    row.otherUuid && row.otherKind === "named_plot" ? (
+      <Link to="/plots/$plotId" params={{ plotId: row.otherUuid }}>
+        {inner}
+      </Link>
+    ) : row.otherUuid && row.otherKind === "run" ? (
+      <Link to="/runs/$runUuid" params={{ runUuid: row.otherUuid }}>
+        {inner}
+      </Link>
+    ) : row.otherUuid && row.otherKind === "resource" ? (
+      <Link
+        to="/resources/$resourceUuid"
+        params={{ resourceUuid: row.otherUuid }}
+      >
+        {inner}
+      </Link>
+    ) : (
+      inner
+    );
+
+  return (
+    <li className="px-3 py-1.5 border-b border-rule last:border-b-0 flex items-baseline gap-2.5">
+      <span
+        className={cn(
+          "mono text-[9.5px] uppercase tracking-wider px-1 py-0.5 border leading-none",
+          badge.cls,
+        )}
+      >
+        {badge.label}
+      </span>
+      <span className="mono text-[10px] uppercase tracking-wider text-ink-fade">
+        {row.relation}
+      </span>
+      {linked}
+      {row.detail && (
+        <span className="mono text-[11px] tabular text-ink-soft">
+          {row.detail}
+        </span>
+      )}
+      {row.role && (
+        <span className="ml-auto mono text-[10px] uppercase tracking-wider text-ink-fade">
+          {row.role}
+        </span>
+      )}
+    </li>
   );
 }
 

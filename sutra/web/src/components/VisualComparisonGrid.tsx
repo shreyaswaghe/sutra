@@ -374,12 +374,12 @@ function Cell({
       </div>
     );
   }
-  const resourceId =
+  const resourceUuid =
     cell.dtype === "image_set"
       ? (cell.frames?.[Math.min(frameIdx, (cell.frames?.length ?? 1) - 1)]
-          ?.resource_id ?? null)
-      : cell.resource_id;
-  if (!resourceId) {
+          ?.resource_uuid ?? null)
+      : cell.resource_uuid;
+  if (!resourceUuid) {
     return (
       <div className="h-[120px] w-[160px] flex items-center justify-center text-ink-fade mono text-[10px] italic">
         (no image)
@@ -393,7 +393,7 @@ function Cell({
       title={`Run ${cell.run_uuid}`}
     >
       <img
-        src={`/api/resources/${resourceId}/download`}
+        src={`/api/resources/${resourceUuid}/download`}
         alt=""
         className="h-full w-full object-contain"
         loading="lazy"
@@ -612,7 +612,7 @@ function FrameScrubber({
               title={f.label ?? `frame ${i + 1}`}
             >
               <img
-                src={`/api/resources/${f.resource_id}/download`}
+                src={f.resource_uuid ? `/api/resources/${f.resource_uuid}/download` : ""}
                 alt=""
                 className={cn(
                   "block h-12 w-16 object-contain bg-paper transition-opacity",
@@ -664,7 +664,7 @@ function Lightbox({
   const frames = cell.frames ?? [];
   const n = isSet ? frames.length : 1;
   const idx = Math.max(0, Math.min(frameIdx, n - 1));
-  const resourceId = isSet ? frames[idx]?.resource_id : cell.resource_id;
+  const resourceUuid = isSet ? frames[idx]?.resource_uuid : cell.resource_uuid;
   const frameLabel = isSet ? frames[idx]?.label : null;
 
   // The grid owns the global keyboard listener (← / → / Esc); the lightbox
@@ -704,9 +704,9 @@ function Lightbox({
           </button>
         </header>
         <div className="flex-1 overflow-auto p-4 flex items-center justify-center">
-          {resourceId ? (
+          {resourceUuid ? (
             <img
-              src={`/api/resources/${resourceId}/download`}
+              src={`/api/resources/${resourceUuid}/download`}
               alt=""
               className="max-w-full max-h-[70vh] object-contain"
             />

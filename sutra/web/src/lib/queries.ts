@@ -52,6 +52,27 @@ export function useRunDetail(uuid: string) {
   });
 }
 
+export function useResourceDetail(uuid: string) {
+  return useQuery({
+    queryKey: ["resource", uuid, "detail"] as const,
+    queryFn: () => api.resourceDetail(uuid),
+    enabled: !!uuid,
+  });
+}
+
+export function useLineageWalk(
+  uuid: string,
+  direction: "up" | "down",
+  enabled: boolean = true,
+  maxDepth: number = 10,
+) {
+  return useQuery({
+    queryKey: qk.lineage(uuid, direction),
+    queryFn: () => api.lineage(uuid, direction, maxDepth),
+    enabled: enabled && !!uuid,
+  });
+}
+
 export function useNamedPlots() {
   return useQuery({
     queryKey: ["named-plots"] as const,

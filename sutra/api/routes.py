@@ -181,6 +181,86 @@ def _resolve_run(run_uuid: str):
     return run
 
 
+def _resource_uuid(resource_id):
+    """Best-effort id→uuid lookup; returns None for missing rows so the
+    frontend can still render a placeholder cell."""
+    if resource_id is None:
+        return None
+    r = _store.get_resource(resource_id)
+    return r.uuid if r else None
+
+
+def _lookup_artifact(kind: str, artifact_id: int):
+    """Resolve any lineage endpoint to (uuid, display_name). Returns None,None
+    for kinds without a dedicated id-based getter so the UI can still render
+    a stub row."""
+    from sqlmodel import select
+    from ..core.models import ObservableValue, NamedPlot, Observable
+
+    if kind == "run":
+        row = _store.get_run(artifact_id)
+        if row is None:
+            return None, None
+        # Compose a stable label from the parameters dict — keeps the lineage
+        # row readable when the user lands here from elsewhere in the catalogue.
+        label = ", ".join(f"{k}={v}" for k, v in (row.parameters or {}).items()) or row.uuid[:16]
+        return row.uuid, label
+    if kind == "resource":
+        row = _store.get_resource(artifact_id)
+        if row is None:
+            return None, None
+        return row.uuid, row.name
+    if kind == "observable_value":
+        with _store.session() as s:
+            v = s.get(ObservableValue, artifact_id)
+            if v is None:
+                return None, None
+            obs = s.get(Observable, v.observable_id)
+        return v.uuid, obs.name if obs else f"obs#{v.observable_id}"
+    if kind == "named_plot":
+        with _store.session() as s:
+            p = s.get(NamedPlot, artifact_id)
+        if p is None:
+            return None, None
+        return p.uuid, p.name
+    return None, None
+
+
+def _enrich_lineage_edge(edge, *, direction: str):
+    """Augment a raw ArtifactEdge with the "other side"'s uuid + display name.
+
+    `direction="up"` means the edge is incoming to the focal artifact, so the
+    parent is the other side; `direction="down"` is the reverse. The original
+    fields stay so existing callers keep working; new fields are
+    `other_kind`, `other_uuid`, `other_name`.
+    """
+    if direction == "up":
+        other_kind = edge.parent_kind.value if hasattr(edge.parent_kind, "value") else edge.parent_kind
+        other_id = edge.parent_id
+    else:
+        other_kind = edge.child_kind.value if hasattr(edge.child_kind, "value") else edge.child_kind
+        other_id = edge.child_id
+    uuid, name = _lookup_artifact(other_kind, other_id)
+    return {
+        # Raw edge fields kept verbatim so the existing TS interface still
+        # validates; the UI can pivot to the enriched fields gradually.
+        "id": edge.id,
+        "uuid": edge.uuid,
+        "parent_kind": edge.parent_kind.value if hasattr(edge.parent_kind, "value") else edge.parent_kind,
+        "parent_id": edge.parent_id,
+        "child_kind": edge.child_kind.value if hasattr(edge.child_kind, "value") else edge.child_kind,
+        "child_id": edge.child_id,
+        "relation": edge.relation,
+        "role": edge.role,
+        "name": edge.name,
+        "created_at": edge.created_at,
+        # Enrichment for rendering — these are what the UI actually shows.
+        "other_kind": other_kind,
+        "other_uuid": uuid,
+        "other_name": name,
+    }
+
+
 @router.get("/sweeps/{sweep_uuid}")
 def get_sweep(sweep_uuid: str):
     return _resolve_sweep(sweep_uuid)
@@ -314,7 +394,12 @@ def run_detail(run_uuid: str):
         if obs.dtype.value == "image_set":
             ms = _store.list_image_set_members(v.id)
             members = [
-                {"index": m.index, "resource_id": m.resource_id, "label": m.label}
+                {
+                    "index": m.index,
+                    "resource_id": m.resource_id,
+                    "resource_uuid": _resource_uuid(m.resource_id),
+                    "label": m.label,
+                }
                 for m in ms
             ]
         value_payload.append({
@@ -326,6 +411,7 @@ def run_detail(run_uuid: str):
             "scalar_value": v.scalar_value,
             "array_key": v.array_key,
             "resource_id": v.resource_id,
+            "resource_uuid": _resource_uuid(v.resource_id),
             "image_set_members": members,
             "is_stale": v.is_stale,
             "recorded_at": v.recorded_at,
@@ -333,8 +419,14 @@ def run_detail(run_uuid: str):
         })
 
     resources = _store.list_resources_for_run(run.id)
-    lineage_up = _store.list_incoming_edges(ArtifactKind.run, run.id)
-    lineage_down = _store.list_outgoing_edges(ArtifactKind.run, run.id)
+    lineage_up = [
+        _enrich_lineage_edge(e, direction="up")
+        for e in _store.list_incoming_edges(ArtifactKind.run, run.id)
+    ]
+    lineage_down = [
+        _enrich_lineage_edge(e, direction="down")
+        for e in _store.list_outgoing_edges(ArtifactKind.run, run.id)
+    ]
 
     return {
         "run": run,
@@ -518,7 +610,12 @@ def list_sweep_visuals(sweep_uuid: str, observable_name: str):
         if is_set:
             members = _store.list_image_set_members(val.id)
             cell["frames"] = [
-                {"index": m.index, "resource_id": m.resource_id, "label": m.label}
+                {
+                    "index": m.index,
+                    "resource_id": m.resource_id,
+                    "resource_uuid": _resource_uuid(m.resource_id),
+                    "label": m.label,
+                }
                 for m in members
             ]
         result.append(cell)
@@ -549,14 +646,106 @@ async def attach_resource(
     )
 
 
-@router.get("/resources/{resource_id}/download")
-def download_resource(resource_id: int, inline: bool = False):
+@router.get("/resources")
+def list_resources_route(
+    sweep_uuid: str | None = None,
+    study_uuid: str | None = None,
+    resource_type: str | None = None,
+    q: str | None = None,
+):
+    """Catalogue-wide resource index with optional sweep / study / type / name filters.
+
+    The frontend uses this as the data source for the /resources page; chips
+    in the toolbar set the query params. Each row is enriched with the
+    producing run + sweep so the table can show provenance inline."""
+    from sqlmodel import col, select
+    from ..core.models import Resource, Run, Sweep
+
+    if _catalogue_id is None:
+        raise HTTPException(404, "No catalogue bound")
+
+    # Resolve study → its sweep_ids so the SQL filter stays one query.
+    study_sweep_ids: set[int] | None = None
+    if study_uuid:
+        study = _store.get_study_by_uuid(study_uuid)
+        if study is None:
+            raise HTTPException(404, "Study not found")
+        study_sweep_ids = {
+            sw.id for sw in _store.list_sweeps_in_study(study.id)
+        }
+
+    target_sweep_id: int | None = None
+    if sweep_uuid:
+        sw = _store.get_sweep_by_uuid(sweep_uuid)
+        if sw is None:
+            raise HTTPException(404, "Sweep not found")
+        target_sweep_id = sw.id
+
+    with _store.session() as s:
+        stmt = (
+            select(Resource, Run, Sweep)
+            .join(Run, Resource.run_id == Run.id, isouter=True)
+            .join(Sweep, Run.sweep_id == Sweep.id, isouter=True)
+            .where(Sweep.catalogue_id == _catalogue_id)
+            .order_by(Resource.id.desc())
+        )
+        if target_sweep_id is not None:
+            stmt = stmt.where(Run.sweep_id == target_sweep_id)
+        if study_sweep_ids is not None:
+            if not study_sweep_ids:
+                return []
+            stmt = stmt.where(col(Run.sweep_id).in_(study_sweep_ids))
+        if resource_type:
+            stmt = stmt.where(Resource.resource_type == resource_type)
+        rows = s.exec(stmt).all()
+
+    qq = (q or "").strip().lower()
+    out: list[dict] = []
+    for res, run, sweep in rows:
+        if qq and qq not in res.name.lower() and qq not in (res.resource_type or "").lower():
+            continue
+        out.append({
+            "resource": res,
+            "run": {"uuid": run.uuid, "parameters": run.parameters} if run else None,
+            "sweep": {"uuid": sweep.uuid, "name": sweep.name} if sweep else None,
+        })
+    return out
+
+
+@router.get("/resources/{resource_uuid}/detail")
+def get_resource_detail(resource_uuid: str):
+    """One-shot payload for the Resource Detail page: metadata + producing
+    run + enriched lineage edges in both directions."""
+    from ..core.models import ArtifactKind
+
+    res = _store.get_resource_by_uuid(resource_uuid)
+    if res is None:
+        raise HTTPException(404, "Resource not found")
+    producing_run = _store.get_run(res.run_id) if res.run_id else None
+    lineage_up = [
+        _enrich_lineage_edge(e, direction="up")
+        for e in _store.list_incoming_edges(ArtifactKind.resource, res.id)
+    ]
+    lineage_down = [
+        _enrich_lineage_edge(e, direction="down")
+        for e in _store.list_outgoing_edges(ArtifactKind.resource, res.id)
+    ]
+    return {
+        "resource": res,
+        "producing_run": producing_run,
+        "lineage_up": lineage_up,
+        "lineage_down": lineage_down,
+    }
+
+
+@router.get("/resources/{resource_uuid}/download")
+def download_resource(resource_uuid: str, inline: bool = False):
     """Serve a resource file.
 
     inline=true tells the browser to render the file in place (used for
     opening logs in a new tab); default is attachment which forces download.
     """
-    res = _store.get_resource(resource_id)
+    res = _store.get_resource_by_uuid(resource_uuid)
     if res is None:
         raise HTTPException(404, "Resource not found")
     file_path = _resource_store.get_path(res.file_hash)
@@ -764,15 +953,22 @@ def lineage_walk(
     if kind is None:
         raise HTTPException(400, f"UUID {uuid!r} has no recognized prefix")
 
+    raw_edges = _store.lineage(
+        ArtifactKind(kind), artifact_id,
+        direction=direction, max_depth=max_depth,
+    )
+    # Enrich each visited node with its uuid + display name so the UI can
+    # render links and human-readable labels without a second round-trip.
+    edges = []
+    for e in raw_edges:
+        node_uuid, node_name = _lookup_artifact(e["kind"], e["id"])
+        edges.append({**e, "uuid": node_uuid, "display_name": node_name or e.get("name")})
     return {
         "kind": kind,
         "id": artifact_id,
         "uuid": uuid,
         "direction": direction,
-        "edges": _store.lineage(
-            ArtifactKind(kind), artifact_id,
-            direction=direction, max_depth=max_depth,
-        ),
+        "edges": edges,
     }
 
 

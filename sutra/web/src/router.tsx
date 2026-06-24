@@ -11,6 +11,8 @@ import { SweepDetailPage } from "@/routes/SweepDetailPage";
 import { RunDetailPage } from "@/routes/RunDetailPage";
 import { PlotsIndexPage } from "@/routes/PlotsIndexPage";
 import { PlotDetailPage } from "@/routes/PlotDetailPage";
+import { ResourceDetailPage } from "@/routes/ResourceDetailPage";
+import { ResourcesIndexPage } from "@/routes/ResourcesIndexPage";
 
 interface RouterContext {
   queryClient: QueryClient;
@@ -151,6 +153,31 @@ const runDetailRoute = createRoute({
   component: RunDetailPage,
 });
 
+const resourcesIndexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/resources",
+  component: ResourcesIndexPage,
+  validateSearch: (raw: Record<string, unknown>) => {
+    const out: {
+      sweep?: string;
+      study?: string;
+      type?: string;
+      q?: string;
+    } = {};
+    if (typeof raw.sweep === "string" && raw.sweep) out.sweep = raw.sweep;
+    if (typeof raw.study === "string" && raw.study) out.study = raw.study;
+    if (typeof raw.type === "string" && raw.type) out.type = raw.type;
+    if (typeof raw.q === "string" && raw.q) out.q = raw.q;
+    return out;
+  },
+});
+
+const resourceDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/resources/$resourceUuid",
+  component: ResourceDetailPage,
+});
+
 const plotsIndexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/plots",
@@ -167,6 +194,8 @@ export const routeTree = rootRoute.addChildren([
   homeRoute,
   sweepDetailRoute,
   runDetailRoute,
+  resourcesIndexRoute,
+  resourceDetailRoute,
   plotsIndexRoute,
   plotDetailRoute,
 ]);

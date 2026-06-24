@@ -118,10 +118,16 @@ export interface CatalogueSummary {
 export interface LineageEdge {
   kind: "run" | "resource" | "observable_value" | "named_plot";
   id: number;
+  /** Artifact UUID for link targets; null when the artifact was deleted but
+   *  edges still reference it. */
+  uuid: string | null;
   relation: string;
   depth: number;
   edge_id: number;
+  /** Raw edge metadata. Prefer `display_name` for rendering. */
   name: string | null;
+  /** Pre-resolved label: artifact's own name when available, else edge.name. */
+  display_name: string | null;
   role: string | null;
 }
 
@@ -246,7 +252,30 @@ export interface VisualCell {
   resource_id: number | null;
   resource_uuid: string | null;
   /** Non-null only when dtype === "image_set". Ordered by index. */
-  frames: { index: number; resource_id: number; label: string | null }[] | null;
+  frames:
+    | {
+        index: number;
+        resource_id: number;
+        resource_uuid: string | null;
+        label: string | null;
+      }[]
+    | null;
+}
+
+export interface ResourceDetail {
+  resource: Resource;
+  /** The run that produced / owns this resource (resource.run_id). */
+  producing_run: Run | null;
+  lineage_up: ArtifactEdgeRow[];
+  lineage_down: ArtifactEdgeRow[];
+}
+
+export interface ResourceListRow {
+  resource: Resource;
+  /** The producing run, minimal projection. */
+  run: { uuid: string; parameters: Record<string, unknown> } | null;
+  /** The sweep that the producing run belongs to. */
+  sweep: { uuid: string; name: string } | null;
 }
 
 export interface Resource {
@@ -274,25 +303,38 @@ export interface RunValue {
   scalar_value: number | null;
   array_key: string | null;
   resource_id: number | null;
+  resource_uuid: string | null;
   image_set_members:
-    | { index: number; resource_id: number; label: string | null }[]
+    | {
+        index: number;
+        resource_id: number;
+        resource_uuid: string | null;
+        label: string | null;
+      }[]
     | null;
   is_stale: boolean;
   recorded_at: string;
   value_uuid: string;
 }
 
+export type ArtifactKind = "run" | "resource" | "observable_value" | "named_plot";
+
 export interface ArtifactEdgeRow {
   id: number;
   uuid: string;
-  parent_kind: "run" | "resource" | "observable_value" | "named_plot";
+  parent_kind: ArtifactKind;
   parent_id: number;
-  child_kind: "run" | "resource" | "observable_value" | "named_plot";
+  child_kind: ArtifactKind;
   child_id: number;
   relation: string;
   role: string | null;
   name: string | null;
   created_at: string;
+  /** The "other side" of the edge from the focal artifact's perspective —
+   *  pre-resolved by the backend so the UI doesn't have to lookup. */
+  other_kind: ArtifactKind;
+  other_uuid: string | null;
+  other_name: string | null;
 }
 
 export interface RunNav {
@@ -386,6 +428,24 @@ export const api = {
 
   run:       (uuid: string) => jsonFetch<Run>(`/api/runs/${uuid}`),
   runDetail: (uuid: string) => jsonFetch<RunDetail>(`/api/runs/${uuid}/detail`),
+  resourceDetail: (uuid: string) =>
+    jsonFetch<ResourceDetail>(`/api/resources/${uuid}/detail`),
+  resources: (filter?: {
+    sweepUuid?: string | null;
+    studyUuid?: string | null;
+    resourceType?: string | null;
+    q?: string | null;
+  }) => {
+    const params = new URLSearchParams();
+    if (filter?.sweepUuid) params.set("sweep_uuid", filter.sweepUuid);
+    if (filter?.studyUuid) params.set("study_uuid", filter.studyUuid);
+    if (filter?.resourceType) params.set("resource_type", filter.resourceType);
+    if (filter?.q) params.set("q", filter.q);
+    const qs = params.toString();
+    return jsonFetch<ResourceListRow[]>(
+      `/api/resources${qs ? `?${qs}` : ""}`,
+    );
+  },
 
   studies:   () => jsonFetch<Study[]>("/api/studies"),
   study:     (uuid: string) => jsonFetch<StudyDetail>(`/api/studies/${uuid}`),

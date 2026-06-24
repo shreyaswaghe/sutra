@@ -38,8 +38,9 @@ function TopBar() {
         </Link>
 
         <nav className="flex items-center gap-7 text-[13px] font-medium ml-2">
-          <NavLink to="/"        label="Sweeps"   active={path === "/"} />
-          <NavLink to="/plots"   label="Plots"    active={path.startsWith("/plots")} />
+          <NavLink to="/"           label="Sweeps"    active={path === "/"} />
+          <NavLink to="/plots"      label="Plots"     active={path.startsWith("/plots")} />
+          <NavLink to="/resources"  label="Resources" active={path.startsWith("/resources")} />
           <a
             href="/legacy/"
             className="text-ink-fade hover:text-ink transition-colors"
