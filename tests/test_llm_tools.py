@@ -46,12 +46,12 @@ def handler(store, populated, tmp_path):
 
 class TestDispatch:
     def test_unknown_tool_returns_error_string(self, handler):
-        result = handler.dispatch("nonexistent_tool", {})
+        result, _ = handler.dispatch("nonexistent_tool", {})
         assert "Unknown tool" in result
 
     def test_tool_exception_is_caught(self, handler):
         # get_sweep_stats with a non-existent UUID should return an error string
-        result = handler.dispatch("get_sweep_stats", {"sweep_uuid": "sweep-does-not-exist"})
+        result, _ = handler.dispatch("get_sweep_stats", {"sweep_uuid": "sweep-does-not-exist"})
         assert "not found" in result.lower() or "error" in result.lower()
 
 
@@ -59,43 +59,43 @@ class TestDispatch:
 
 class TestListSweeps:
     def test_returns_sweep_info(self, handler, populated):
-        result = handler.dispatch("list_sweeps", {})
+        result, _ = handler.dispatch("list_sweeps", {})
         assert "Re_sweep" in result
         assert populated["sweep"].uuid in result
 
     def test_includes_run_count(self, handler):
-        result = handler.dispatch("list_sweeps", {})
+        result, _ = handler.dispatch("list_sweeps", {})
         assert "runs=3" in result
 
     def test_includes_observables(self, handler):
-        result = handler.dispatch("list_sweeps", {})
+        result, _ = handler.dispatch("list_sweeps", {})
         assert "result.Cd" in result
 
     def test_empty_catalogue(self, store, tmp_path):
         cat = store.create_catalogue("empty", None, str(tmp_path))
         h = ToolHandler(store, tmp_path / "resources", cat.id)
-        assert "No sweeps" in h.dispatch("list_sweeps", {})
+        assert "No sweeps" in h.dispatch("list_sweeps", {})[0]
 
 
 # ── get_sweep_stats ───────────────────────────────────────────────────────────
 
 class TestGetSweepStats:
     def test_returns_observable_stats(self, handler, populated):
-        result = handler.dispatch("get_sweep_stats", {"sweep_uuid": populated["sweep"].uuid})
+        result, _ = handler.dispatch("get_sweep_stats", {"sweep_uuid": populated["sweep"].uuid})
         assert "result.Cd" in result
         assert "min=" in result
         assert "max=" in result
 
     def test_includes_parameter_range(self, handler, populated):
-        result = handler.dispatch("get_sweep_stats", {"sweep_uuid": populated["sweep"].uuid})
+        result, _ = handler.dispatch("get_sweep_stats", {"sweep_uuid": populated["sweep"].uuid})
         assert "Re" in result
 
     def test_bad_uuid(self, handler):
-        result = handler.dispatch("get_sweep_stats", {"sweep_uuid": "sweep-nope"})
+        result, _ = handler.dispatch("get_sweep_stats", {"sweep_uuid": "sweep-nope"})
         assert "not found" in result.lower()
 
     def test_completed_count(self, handler, populated):
-        result = handler.dispatch("get_sweep_stats", {"sweep_uuid": populated["sweep"].uuid})
+        result, _ = handler.dispatch("get_sweep_stats", {"sweep_uuid": populated["sweep"].uuid})
         assert "Completed: 3" in result
 
 
@@ -103,18 +103,18 @@ class TestGetSweepStats:
 
 class TestQueryRuns:
     def test_returns_all_runs(self, handler, populated):
-        result = handler.dispatch("query_runs", {"sweep_uuid": populated["sweep"].uuid})
+        result, _ = handler.dispatch("query_runs", {"sweep_uuid": populated["sweep"].uuid})
         assert "3 runs" in result
 
     def test_filter_expression(self, handler, populated):
-        result = handler.dispatch("query_runs", {
+        result, _ = handler.dispatch("query_runs", {
             "sweep_uuid": populated["sweep"].uuid,
             "filter_expr": "Re > 5e4",
         })
         assert "2 runs" in result
 
     def test_sort_desc_returns_highest_first(self, handler, populated):
-        result = handler.dispatch("query_runs", {
+        result, _ = handler.dispatch("query_runs", {
             "sweep_uuid": populated["sweep"].uuid,
             "sort_by": "result.Cd",
             "sort_desc": True,
@@ -124,7 +124,7 @@ class TestQueryRuns:
         assert "0.05" in lines[0]
 
     def test_sort_asc_returns_lowest_first(self, handler, populated):
-        result = handler.dispatch("query_runs", {
+        result, _ = handler.dispatch("query_runs", {
             "sweep_uuid": populated["sweep"].uuid,
             "sort_by": "result.Cd",
             "sort_desc": False,
@@ -133,14 +133,14 @@ class TestQueryRuns:
         assert "0.01" in lines[0]
 
     def test_bad_filter_returns_error(self, handler, populated):
-        result = handler.dispatch("query_runs", {
+        result, _ = handler.dispatch("query_runs", {
             "sweep_uuid": populated["sweep"].uuid,
             "filter_expr": "not_a_column > 0",
         })
         assert "Filter error" in result or "No runs" in result
 
     def test_underscore_alias_works_in_filter(self, handler, populated):
-        result = handler.dispatch("query_runs", {
+        result, _ = handler.dispatch("query_runs", {
             "sweep_uuid": populated["sweep"].uuid,
             "filter_expr": "result_Cd < 0.02",
         })
@@ -152,22 +152,22 @@ class TestQueryRuns:
 class TestGetRunDetails:
     def test_returns_parameters(self, handler, populated):
         run = populated["runs"][0]
-        result = handler.dispatch("get_run_details", {"run_uuid": run.uuid})
+        result, _ = handler.dispatch("get_run_details", {"run_uuid": run.uuid})
         assert "1e+04" in result or "10000" in result or "1.0e+04" in result
 
     def test_returns_observable_values(self, handler, populated):
         run = populated["runs"][0]
-        result = handler.dispatch("get_run_details", {"run_uuid": run.uuid})
+        result, _ = handler.dispatch("get_run_details", {"run_uuid": run.uuid})
         assert "result.Cd" in result
         assert "0.01" in result
 
     def test_returns_status(self, handler, populated):
         run = populated["runs"][0]
-        result = handler.dispatch("get_run_details", {"run_uuid": run.uuid})
+        result, _ = handler.dispatch("get_run_details", {"run_uuid": run.uuid})
         assert "completed" in result
 
     def test_bad_uuid(self, handler):
-        result = handler.dispatch("get_run_details", {"run_uuid": "run-nope"})
+        result, _ = handler.dispatch("get_run_details", {"run_uuid": "run-nope"})
         assert "not found" in result.lower()
 
 
@@ -176,7 +176,7 @@ class TestGetRunDetails:
 class TestReadRunLog:
     def test_no_log_resource(self, handler, populated):
         run = populated["runs"][0]
-        result = handler.dispatch("read_run_log", {
+        result, _ = handler.dispatch("read_run_log", {
             "run_uuid": run.uuid,
             "log_type": "stdout",
         })
@@ -194,7 +194,7 @@ class TestReadRunLog:
             "abcdef", "ab/abcdef",
             len(log_content), None, {},
         )
-        result = handler.dispatch("read_run_log", {
+        result, _ = handler.dispatch("read_run_log", {
             "run_uuid": run.uuid,
             "log_type": "stdout",
         })
@@ -213,7 +213,7 @@ class TestReadRunLog:
             "cdef1234", "cd/cdef1234",
             len(content), None, {},
         )
-        result = handler.dispatch("read_run_log", {
+        result, _ = handler.dispatch("read_run_log", {
             "run_uuid": run.uuid,
             "log_type": "stdout",
             "max_lines": 10,
@@ -226,21 +226,21 @@ class TestReadRunLog:
 class TestCompareRuns:
     def test_compare_two_runs(self, handler, populated):
         uuids = [r.uuid for r in populated["runs"][:2]]
-        result = handler.dispatch("compare_runs", {"run_uuids": uuids})
+        result, _ = handler.dispatch("compare_runs", {"run_uuids": uuids})
         assert "result.Cd" in result
         assert uuids[0] in result
 
     def test_too_few_runs(self, handler, populated):
-        result = handler.dispatch("compare_runs", {"run_uuids": []})
+        result, _ = handler.dispatch("compare_runs", {"run_uuids": []})
         assert "2 and 10" in result
 
     def test_too_many_runs(self, handler, populated):
-        result = handler.dispatch("compare_runs", {"run_uuids": ["x"] * 11})
+        result, _ = handler.dispatch("compare_runs", {"run_uuids": ["x"] * 11})
         assert "2 and 10" in result
 
     def test_unknown_uuid_returns_error(self, handler, populated):
         uuids = [populated["runs"][0].uuid, "run-does-not-exist"]
-        result = handler.dispatch("compare_runs", {"run_uuids": uuids})
+        result, _ = handler.dispatch("compare_runs", {"run_uuids": uuids})
         assert "not found" in result.lower()
 
 
@@ -248,13 +248,13 @@ class TestCompareRuns:
 
 class TestNamedPlots:
     def test_no_plots_returns_message(self, handler):
-        result = handler.dispatch("list_named_plots", {})
+        result, _ = handler.dispatch("list_named_plots", {})
         assert "No named plots" in result
 
     def test_lists_created_plot(self, store, handler, populated):
         cat_id = populated["cat"].id
         store.create_named_plot(cat_id, "my_plot", {"plot_type": "scatter", "x_col": "Re"})
-        result = handler.dispatch("list_named_plots", {})
+        result, _ = handler.dispatch("list_named_plots", {})
         assert "my_plot" in result
         assert "scatter" in result
 
@@ -265,12 +265,12 @@ class TestNamedPlots:
             "x_col": "Re",
             "y_col": "result.Cd",
         })
-        result = handler.dispatch("get_named_plot", {"plot_uuid": p.uuid})
+        result, _ = handler.dispatch("get_named_plot", {"plot_uuid": p.uuid})
         assert "detail_plot" in result
         assert "x_col='Re'" in result
 
     def test_get_unknown_plot(self, handler):
-        result = handler.dispatch("get_named_plot", {"plot_uuid": "plot-nope"})
+        result, _ = handler.dispatch("get_named_plot", {"plot_uuid": "plot-nope"})
         assert "not found" in result.lower()
 
     def test_filter_by_sweep(self, store, handler, populated):
@@ -280,7 +280,7 @@ class TestNamedPlots:
             cat_id, "sweep_plot",
             {"plot_type": "line", "sweep_uuids": [sweep.uuid]},
         )
-        result = handler.dispatch("list_named_plots", {"sweep_uuid": sweep.uuid})
+        result, _ = handler.dispatch("list_named_plots", {"sweep_uuid": sweep.uuid})
         assert "sweep_plot" in result
 
 
@@ -323,12 +323,12 @@ class TestStoreDeleteRegression:
 
 class TestStudyTools:
     def test_list_studies_empty(self, handler):
-        assert "No studies" in handler.dispatch("list_studies", {})
+        assert "No studies" in handler.dispatch("list_studies", {})[0]
 
     def test_list_studies(self, handler, store, populated):
         st = store.create_study(populated["cat"].id, "campaign A")
         store.add_sweep_to_study(st.id, populated["sweep"].id)
-        out = handler.dispatch("list_studies", {})
+        out, _ = handler.dispatch("list_studies", {})
         assert "campaign A" in out
         assert st.uuid in out
         assert "1 sweeps" in out
@@ -336,7 +336,7 @@ class TestStudyTools:
     def test_get_study_includes_aggregate_stats(self, handler, store, populated):
         st = store.create_study(populated["cat"].id, "campaign A")
         store.add_sweep_to_study(st.id, populated["sweep"].id)
-        out = handler.dispatch("get_study", {"study_uuid": st.uuid})
+        out, _ = handler.dispatch("get_study", {"study_uuid": st.uuid})
         assert "campaign A" in out
         assert populated["sweep"].uuid in out
         # Aggregate stats should include both scalars from the populated sweep
@@ -344,17 +344,17 @@ class TestStudyTools:
         assert "result.Cl" in out
 
     def test_get_study_missing(self, handler):
-        out = handler.dispatch("get_study", {"study_uuid": "study-does-not-exist"})
+        out, _ = handler.dispatch("get_study", {"study_uuid": "study-does-not-exist"})
         assert "not found" in out
 
 
 class TestLineageTools:
     def test_lineage_query_unknown_prefix(self, handler):
-        out = handler.dispatch("lineage_query", {"uuid": "bad-xxx", "direction": "down"})
+        out, _ = handler.dispatch("lineage_query", {"uuid": "bad-xxx", "direction": "down"})
         assert "no recognized prefix" in out.lower() or "tool error" in out.lower()
 
     def test_lineage_query_missing_artifact(self, handler):
-        out = handler.dispatch(
+        out, _ = handler.dispatch(
             "lineage_query", {"uuid": "run-nonexistent", "direction": "down"}
         )
         assert "not found" in out.lower() or "tool error" in out.lower()
@@ -367,7 +367,7 @@ class TestLineageTools:
             ArtifactKind.observable_value, 1,
             EDGE_PRODUCED,
         )
-        out = handler.dispatch(
+        out, _ = handler.dispatch(
             "lineage_query",
             {"uuid": populated["runs"][0].uuid, "direction": "down"},
         )
@@ -376,12 +376,12 @@ class TestLineageTools:
 
 class TestStaleTools:
     def test_list_stale_empty(self, handler):
-        assert "No stale" in handler.dispatch("list_stale", {})
+        assert "No stale" in handler.dispatch("list_stale", {})[0]
 
     def test_list_stale_after_marking(self, handler, store, populated):
         from sutra.core.models import ArtifactKind
         store.mark_stale(ArtifactKind.run, populated["runs"][0].id, True)
-        out = handler.dispatch("list_stale", {})
+        out, _ = handler.dispatch("list_stale", {})
         assert "run" in out
         assert populated["runs"][0].uuid in out
 
@@ -389,5 +389,5 @@ class TestStaleTools:
         from sutra.core.models import ArtifactKind
         store.mark_stale(ArtifactKind.run, populated["runs"][0].id, True)
         # Filter to a kind with no stale entries → "No stale"
-        out = handler.dispatch("list_stale", {"kind": "named_plot"})
+        out, _ = handler.dispatch("list_stale", {"kind": "named_plot"})
         assert "No stale" in out
