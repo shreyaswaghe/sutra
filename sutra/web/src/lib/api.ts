@@ -545,8 +545,11 @@ export const api = {
       df_columns:        string[];
       array_observables: string[];
       n_runs:            number;
-      run_uuids:         string[];
-      sweep_uuid_by_run: Record<string, string>;
+      runs:              {
+        uuid:       string;
+        sweep_uuid: string;
+        params:     Record<string, unknown>;
+      }[];
     }>(`/api/named-plots/${uuid}/schema`),
 
   promoteCodePlot: (uuid: string,

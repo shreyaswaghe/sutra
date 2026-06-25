@@ -47,6 +47,28 @@ interface CodePlotSchema {
   df_columns: string[];
   array_observables: string[];
   n_runs: number;
+  runs: { uuid: string; sweep_uuid: string; params: Record<string, unknown> }[];
+}
+
+/** Build a scannable dropdown label for a per-run pick.
+ *  "alpha=0.5 seed=1 · run-3a7…"  — params join compact, uuid suffix as the
+ *  unique tail-breaker for runs that share params. Falls back to uuid head
+ *  alone when a run carries no params. */
+function formatRunLabel(r: { uuid: string; params: Record<string, unknown> }): string {
+  const head = r.uuid.replace(/^run-/, "").slice(0, 8);
+  const entries = Object.entries(r.params)
+    .map(([k, v]) => `${k}=${fmtVal(v)}`)
+    .join(" ");
+  return entries ? `${entries} · ${head}…` : `run-${head}…`;
+}
+
+function fmtVal(v: unknown): string {
+  if (typeof v === "number") {
+    // Drop trailing zeros on floats; integers stay bare. Cap at 6 sig figs.
+    return Number.isInteger(v) ? String(v) : Number(v.toPrecision(6)).toString();
+  }
+  if (typeof v === "boolean") return v ? "T" : "F";
+  return String(v);
 }
 
 /** CodeMirror completion source. Two routes:
@@ -261,8 +283,9 @@ export function CodePlot({
   // preview run to the first one in scope.
   useEffect(() => {
     if (scope !== "per_run") return;
-    if (previewRunUuid && schema?.run_uuids.includes(previewRunUuid)) return;
-    setPreviewRunUuid(schema?.run_uuids?.[0] ?? null);
+    const uuids = schema?.runs.map((r) => r.uuid) ?? [];
+    if (previewRunUuid && uuids.includes(previewRunUuid)) return;
+    setPreviewRunUuid(uuids[0] ?? null);
   }, [scope, schema, previewRunUuid]);
 
   // Re-build extensions whenever the schema changes so the completion
@@ -361,15 +384,17 @@ export function CodePlot({
           ) : (
             <span className="text-ink-fade/70 normal-case">{scope === "per_run" ? "per-run" : "sweep"}</span>
           )}
-          {scope === "per_run" && schema && schema.run_uuids.length > 0 && (
+          {scope === "per_run" && schema && schema.runs.length > 0 && (
             <select
               value={previewRunUuid ?? ""}
               onChange={(e) => setPreviewRunUuid(e.target.value || null)}
-              className="bg-paper border border-rule text-ink mono text-[11px] normal-case px-1 py-0.5 max-w-[180px]"
+              className="bg-paper border border-rule text-ink mono text-[11px] normal-case px-1 py-0.5 max-w-[260px]"
               title="Run shown in the preview"
             >
-              {schema.run_uuids.map((ru) => (
-                <option key={ru} value={ru}>{ru.slice(0, 18)}…</option>
+              {schema.runs.map((r) => (
+                <option key={r.uuid} value={r.uuid}>
+                  {formatRunLabel(r)}
+                </option>
               ))}
             </select>
           )}
@@ -402,7 +427,7 @@ export function CodePlot({
           >
             save
           </button>
-          {scope === "per_run" && schema && schema.run_uuids.length > 0 && (
+          {scope === "per_run" && schema && schema.runs.length > 0 && (
             <PromoteButton
               uuid={uuid}
               source={source}
@@ -549,8 +574,7 @@ function PromoteButton({
   source: string;
   dirty: boolean;
   schema: {
-    run_uuids: string[];
-    sweep_uuid_by_run: Record<string, string>;
+    runs: { uuid: string; sweep_uuid: string }[];
   };
   sweepUuids: string[] | null;
 }) {
@@ -559,8 +583,8 @@ function PromoteButton({
   // scope (the typical per-run case is single-sweep curation).
   const targetSweep = useMemo(() => {
     if (sweepUuids && sweepUuids.length === 1) return sweepUuids[0];
-    // From schema's sweep_uuid_by_run pick the first unique sweep.
-    const set = new Set(Object.values(schema.sweep_uuid_by_run));
+    // From the runs list pick the first unique sweep.
+    const set = new Set(schema.runs.map((r) => r.sweep_uuid).filter(Boolean));
     return [...set][0] ?? null;
   }, [sweepUuids, schema]);
   const [busy, setBusy] = useState(false);

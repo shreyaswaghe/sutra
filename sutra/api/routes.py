@@ -1519,16 +1519,42 @@ def code_plot_schema(uuid: str):
     sweep_uuids = config.get("sweep_uuids")
     payload = _code_plot_payload(sweep_uuids=sweep_uuids)
 
+    # Meta columns the worker injects on every record — not real params.
+    META_COLS = {
+        "run_uuid", "status", "sweep_uuid", "sweep_name",
+        "bookmarked", "is_stale", "started_at", "completed_at", "notes",
+    }
+    # Param keys per sweep — preferred source for "what to put in the
+    # picker label". Falls back to a heuristic if a sweep row's lost.
+    param_keys_by_sweep: dict[str, set[str]] = {}
+    if _catalogue_id is not None:
+        for sw in _store.list_sweeps(_catalogue_id):
+            param_keys_by_sweep[sw.uuid] = set((sw.parameter_schema or {}).keys())
+
     df_cols: set[str] = set()
-    run_uuids: list[str] = []
-    sweep_uuid_by_run: dict[str, str] = {}
+    runs: list[dict] = []
     for rec in payload["df_records"]:
         df_cols.update(rec.keys())
         ru = rec.get("run_uuid")
-        if ru:
-            run_uuids.append(ru)
-            if rec.get("sweep_uuid"):
-                sweep_uuid_by_run[ru] = rec["sweep_uuid"]
+        if not ru:
+            continue
+        sweep_uuid = rec.get("sweep_uuid") or ""
+        wanted_params = param_keys_by_sweep.get(sweep_uuid)
+        if wanted_params is None:
+            # No sweep-side schema → assume non-meta, non-dotted keys.
+            wanted_params = {
+                k for k in rec
+                if k not in META_COLS and "." not in k
+            }
+        params = {
+            k: rec[k] for k in wanted_params
+            if k in rec and rec[k] is not None
+        }
+        runs.append({
+            "uuid":       ru,
+            "sweep_uuid": sweep_uuid,
+            "params":     params,
+        })
 
     # Empty curation → fall back to catalogue-wide column union so the
     # editor has SOMETHING to autocomplete against. Render path keeps
@@ -1546,9 +1572,8 @@ def code_plot_schema(uuid: str):
         "df_columns": sorted(df_cols),
         "array_observables": sorted(array_keys),
         "n_runs": len(payload["df_records"]),
-        # Per-run scope uses these for the preview-run picker + promote.
-        "run_uuids": run_uuids,
-        "sweep_uuid_by_run": sweep_uuid_by_run,
+        # Per-run picker + promote use the runs list; client formats labels.
+        "runs": runs,
     }
 
 

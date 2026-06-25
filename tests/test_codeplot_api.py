@@ -103,6 +103,26 @@ def test_schema_returns_columns_for_scoped_plot(client, cat):
     assert schema["n_runs"] == 2
 
 
+def test_schema_runs_carry_params_for_picker(client, cat):
+    """Per-run picker dropdown needs param values per run, not just uuids."""
+    sw_row = cat._store.list_sweeps(cat._id)[0]
+    plot = cat._store.upsert_named_plot(
+        catalogue_id=cat._id, name="picker",
+        config={"plot_type": "code_plot", "source": "",
+                "sweep_uuids": [sw_row.uuid], "scope": "per_run"},
+    )
+    schema = client.get(f"/api/named-plots/{plot.uuid}/schema").json()
+    runs = schema["runs"]
+    assert len(runs) == 2
+    # Each row carries uuid + sweep_uuid + a params dict scoped to the
+    # sweep's declared parameter keys (alpha + seed, not result.*).
+    for r in runs:
+        assert r["uuid"].startswith("run-")
+        assert r["sweep_uuid"] == sw_row.uuid
+        assert set(r["params"]) <= {"alpha", "seed"}
+        assert "alpha" in r["params"]
+
+
 def test_schema_fallback_when_scope_is_empty(client, cat):
     """A plot with sweep_uuids=[] (no curation) should fall back to the
     catalogue-wide column union so the editor has SOMETHING to complete
