@@ -126,18 +126,22 @@ scalars / images out of attached resource files.
 
 Sutra has more surface than this README. The path forward, in order:
 
-1. **`tutorial/01_basics.py` → `08_sdk_plots.py`** — eight self-contained
-   scripts, each covering one feature (observables, resources, the
-   plan/harvest pattern, studies, lineage, slurm pipelines, plot SDK).
-   Run them top to bottom; each creates its own catalogue under
-   `tutorial_catalogues/`.
-2. **`examples/`** — the five physics sims from the demo, as real
+1. **[`docs/concepts.md`](docs/concepts.md)** — the data model. Six
+   nouns (Catalogue, Sweep, Observable, Run, Resource, Study); once
+   they click everything else is obvious.
+2. **[`docs/cookbook.md`](docs/cookbook.md)** — practical recipes:
+   wrapping external solvers, capturing stdout, Slurm pipelines,
+   extractors, plots from Python, LLM setup, mark-stale workflows.
+3. **`tutorial/01_basics.py` → `08_sdk_plots.py`** — eight self-contained
+   scripts, each covering one feature. Run them top to bottom; each
+   creates its own catalogue under `tutorial_catalogues/`.
+4. **`examples/`** — the five physics sims from the demo, as real
    working code. Use these as templates when wrapping your own
    simulator.
-3. **API reference** — `uv run sutra docs` builds pdoc HTML into
-   `docs/api/`. Then visit `/docs/api/` in the running web app.
-4. **`sutra --help`** — every CLI command, plus per-command help with
-   `sutra <cmd> --help`.
+5. **[`docs/cli.md`](docs/cli.md)** — every CLI command with examples,
+   plus the environment-variable reference.
+6. **API reference** — `uv run sutra docs` builds pdoc HTML into
+   `docs/api/`. Visit `/docs/api/` in the running web app.
 
 ---
 
