@@ -524,6 +524,22 @@ export const api = {
       method: "DELETE",
     }),
 
+  codePlotComplete: (body: {
+    source: string;
+    line:   number;    // 1-indexed
+    column: number;    // 0-indexed
+    df_columns?:        string[];
+    array_observables?: string[];
+  }, signal?: AbortSignal) =>
+    jsonFetch<{
+      completions: { label: string; type: string; detail: string | null }[];
+      error?: string;
+    }>("/api/codeplot/complete", {
+      method: "POST",
+      body:   JSON.stringify(body),
+      signal,
+    }),
+
   codePlotSchema: (uuid: string) =>
     jsonFetch<{
       df_columns:        string[];

@@ -21,6 +21,7 @@ dependencies = [
     "matplotlib>=3.8",
     "openai>=2.32.0",
     "python-dotenv>=1.0",
+    "jedi>=0.19",
 ]
 
 [project.scripts]

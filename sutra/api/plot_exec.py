@@ -16,6 +16,13 @@ The script body is plain Python. It runs inside a ProcessPoolExecutor worker
                 replace fig.
   plt, sns, np, pd  — convenience imports.
 
+A PEP 578 audit hook is active during the `exec` of the user script and
+raises ``PermissionError`` on a small deny-list of dangerous events
+(subprocess, sockets, os.exec*, urllib.Request, ctypes.dlopen, …). It is a
+backstop, not a sandbox — the script still runs in-process as the server
+user. Treat it as the line of defence between "user fumble" and "data
+exfil"; not between "user" and "kernel".
+
 Errors surface as ``CodePlotError`` carrying message + traceback so the UI
 can show the failure inline.
 """
@@ -23,12 +30,62 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys as _sys
 import traceback as _tb
 from collections import OrderedDict
 from concurrent.futures import ProcessPoolExecutor, TimeoutError as _Timeout
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+
+# ── PEP 578 audit hook ────────────────────────────────────────────────────────
+#
+# The hook is process-global and installed at module import. It only enforces
+# while `_GUARD_ACTIVE` is True — flipped on right before exec()-ing the user
+# script, off in finally. So:
+#   - main server process: hook is installed but never enforces (guard stays
+#     False), cost is one Python function call per audit event in CPython.
+#   - worker process: hook enforces only during the user-script window;
+#     matplotlib/numpy/pandas imports that happen earlier in _worker_render
+#     run with the guard off and are not affected.
+#
+# Audit hooks cannot be removed once added (PEP 578). We accept that.
+
+_GUARD_ACTIVE = False
+
+# Names of events to deny. CPython emits one event per family — e.g. all
+# os.exec* variants emit "os.exec"; subprocess.run/check_output both go via
+# subprocess.Popen. Keeping the set short and conservative; a real sandbox
+# would also block file writes outside an allowlist, but matplotlib's font
+# cache + savefig-to-buffer makes that messy. Filesystem reads/writes still
+# show up in the audit log via `audit_log()` after the fact.
+_DENIED_EVENTS = frozenset({
+    "subprocess.Popen",
+    "os.system",
+    "os.exec",
+    "os.posix_spawn",
+    "os.spawnv",
+    "socket.connect",
+    "socket.bind",
+    "urllib.Request",
+    "ctypes.dlopen",
+    "ctypes.LoadLibrary",
+    "winreg.OpenKey",
+})
+
+
+def _audit_hook(event: str, args: tuple) -> None:
+    # Fast path: no-op when not actively executing a user script.
+    if not _GUARD_ACTIVE:
+        return
+    if event in _DENIED_EVENTS:
+        raise PermissionError(
+            f"code_plot policy: event {event!r} is blocked"
+        )
+
+
+_sys.addaudithook(_audit_hook)
 
 # Module-level pool — created lazily on first render so a server that never
 # loads a code_plot doesn't pay matplotlib's import cost.
@@ -127,9 +184,9 @@ def audit_log(
     """Append a JSON line to the catalogue's code_plots.log.
 
     By design, code_plot scripts run as the server's user — they can read
-    any file you can read and call any subprocess. This log lets you audit
-    what ran when something goes wrong. Not a security boundary; that
-    arrives in a later pass via PEP 578 audit hooks."""
+    any file you can read. Subprocesses, sockets, ctypes.dlopen, urllib
+    requests, os.system/exec* are blocked by the audit hook in this module;
+    everything else falls to this log for post-hoc review."""
     import datetime
     line = json.dumps({
         "ts":         datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -285,9 +342,17 @@ def _worker_render(
     }
 
     try:
-        with contextlib.redirect_stdout(stdout_buf):
-            code = compile(script, "<code_plot>", "exec")
-            exec(code, ns)
+        # Compile OUTSIDE the audit-hook guard so we don't trigger the
+        # `compile` event for our own work. The guard is flipped just
+        # before exec()ing the user code and back off in `finally`.
+        code = compile(script, "<code_plot>", "exec")
+        global _GUARD_ACTIVE
+        _GUARD_ACTIVE = True
+        try:
+            with contextlib.redirect_stdout(stdout_buf):
+                exec(code, ns)
+        finally:
+            _GUARD_ACTIVE = False
     except SyntaxError as e:
         plt.close(fig)
         return _WorkerError(

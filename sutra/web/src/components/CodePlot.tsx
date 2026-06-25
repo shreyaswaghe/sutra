@@ -7,15 +7,40 @@ const CodeMirror = lazy(() =>
   import("@uiw/react-codemirror").then((m) => ({ default: m.default })),
 );
 const loadExtensions = async (schema: CodePlotSchema | null) => {
-  const [pyMod, acMod] = await Promise.all([
+  const [pyMod, acMod, viewMod, stateMod] = await Promise.all([
     import("@codemirror/lang-python"),
     import("@codemirror/autocomplete"),
+    import("@codemirror/view"),
+    import("@codemirror/state"),
   ]);
   const py = pyMod.python();
   const ac = acMod.autocompletion({
-    override: [makeCompletionSource(schema, acMod)],
+    override: [makeCompletionSource(schema)],
   });
-  return [py, ac];
+  // Tab behavior:
+  //   • popup open  → accept the highlighted completion
+  //   • cursor right after an identifier char / `.` / `"` / `'` / `[`
+  //                 → open completion
+  //   • everywhere else → return false to fall through to the default
+  //                       indent handler. Prec.highest only so we get
+  //                       FIRST CRACK at Tab, not so we steal it.
+  const tabKey = stateMod.Prec.highest(
+    viewMod.keymap.of([{
+      key: "Tab",
+      run: (view) => {
+        if (acMod.completionStatus(view.state) === "active") {
+          return acMod.acceptCompletion(view);
+        }
+        const pos = view.state.selection.main.head;
+        const before = pos > 0 ? view.state.sliceDoc(pos - 1, pos) : "";
+        if (/[\w."'[]/.test(before)) {
+          return acMod.startCompletion(view);
+        }
+        return false;
+      },
+    }]),
+  );
+  return [py, ac, tabKey];
 };
 
 interface CodePlotSchema {
@@ -24,100 +49,49 @@ interface CodePlotSchema {
   n_runs: number;
 }
 
-/** CodeMirror completion source feeding three classes of suggestion:
- *  1. Bare locals — df, plt, sns, np, pd, ax, fig, load_array — anywhere.
- *  2. df.<col> and df["col"] — completes against the live df schema.
- *  3. load_array("…") — completes against the array observable list. */
-function makeCompletionSource(
-  schema: CodePlotSchema | null,
-  acMod: typeof import("@codemirror/autocomplete"),
-) {
-  // Curated method/attribute lists per known object. Static, not type-aware
-  // — but good enough to keep `df.`, `ax.`, `plt.`, `np.`, `sns.`, `pd.`
-  // from feeling like dead ends. Real pyright-level completion would need
-  // jedi running server-side; this is the ~80%-value bridge.
-  const DF_METHODS = [
-    "head","tail","describe","info","shape","columns","index","dtypes","empty","size",
-    "iloc","loc","at","iat",
-    "sort_values","sort_index","groupby","query","filter","where","mask",
-    "dropna","fillna","isna","notna","duplicated","drop_duplicates","drop","rename",
-    "assign","apply","applymap","map","pipe","transform","agg","aggregate",
-    "merge","join","concat","append","sample","reset_index","set_index",
-    "to_numpy","to_dict","to_csv","to_parquet","to_json",
-    "select_dtypes","astype","copy","memory_usage",
-    "mean","median","sum","std","var","min","max","quantile","corr","cov","count",
-    "plot","hist","value_counts","unique","nunique",
-  ];
-  const SERIES_METHODS = [
-    "head","tail","describe","unique","nunique","value_counts","isna","notna",
-    "dropna","fillna","astype","map","apply","sort_values","sort_index",
-    "mean","median","std","var","sum","min","max","quantile","argmin","argmax",
-    "abs","cumsum","cumprod","cummax","cummin","diff","pct_change","shift",
-    "rolling","expanding","ewm","resample",
-    "to_numpy","to_list","name","dtype","values","index",
-  ];
-  const AX_METHODS = [
-    "plot","scatter","bar","barh","hist","hist2d","hexbin","fill_between","fill_betweenx",
-    "errorbar","step","stem","quiver","contour","contourf","imshow","pcolormesh",
-    "axhline","axvline","axhspan","axvspan","axline","text","annotate","arrow",
-    "set_xlabel","set_ylabel","set_title","set_xlim","set_ylim","set_xscale","set_yscale",
-    "set_xticks","set_yticks","set_xticklabels","set_yticklabels","set_aspect","set_axis_off",
-    "legend","grid","tick_params","minorticks_on","minorticks_off","invert_xaxis","invert_yaxis",
-    "twinx","twiny","get_xlim","get_ylim","get_xticks","get_yticks",
-    "add_patch","add_line","add_collection","add_artist","spines","transAxes",
-  ];
-  const PLT_FUNCS = [
-    "subplots","figure","subplot","subplots_adjust","tight_layout","close","show","savefig",
-    "axes","gca","gcf","sca","clf","cla",
-    "plot","scatter","hist","bar","barh","contour","contourf","imshow","pcolormesh",
-    "xlabel","ylabel","title","xlim","ylim","xscale","yscale","xticks","yticks",
-    "legend","grid","colorbar","tight_layout","setp","getp",
-    "cm","colormaps","rcParams","style",
-  ];
-  const NP_FUNCS = [
-    "array","asarray","zeros","ones","empty","full","arange","linspace","geomspace","logspace",
-    "meshgrid","mgrid","ogrid","random","stack","vstack","hstack","concatenate","split","tile",
-    "mean","median","std","var","sum","min","max","argmin","argmax","cumsum","cumprod","diff",
-    "abs","sign","sqrt","exp","log","log2","log10","sin","cos","tan","arcsin","arccos","arctan","arctan2",
-    "clip","round","floor","ceil","unique","nonzero","where","isnan","isinf","isfinite",
-    "dot","matmul","cross","linalg","fft","interp","gradient","trapz","percentile","quantile",
-    "histogram","histogram2d","corrcoef","cov","ndarray","float64","int64","bool_","nan","inf","pi","e",
-  ];
-  const SNS_FUNCS = [
-    "scatterplot","lineplot","relplot","regplot","lmplot","residplot",
-    "histplot","kdeplot","ecdfplot","rugplot","jointplot","pairplot","displot",
-    "boxplot","violinplot","stripplot","swarmplot","barplot","countplot","pointplot","catplot",
-    "heatmap","clustermap","FacetGrid","PairGrid","JointGrid",
-    "set_theme","set_style","set_palette","color_palette","despine","move_legend",
-  ];
-  const PD_FUNCS = [
-    "DataFrame","Series","Index","read_csv","read_parquet","read_json","read_pickle",
-    "concat","merge","cut","qcut","date_range","to_datetime","to_numeric","isna","notna",
-    "Categorical","Timestamp","Timedelta","DateOffset","options","NA","NaT",
-  ];
+/** CodeMirror completion source. Two routes:
+ *
+ *  1. String-literal contexts — `df["…"]` and `load_array("…")` — short-
+ *     circuit to the live schema synchronously. Jedi can't introspect the
+ *     contents of runtime string keys.
+ *  2. Everything else — `df.`, `ax.`, `df.groupby("X").agg(...).`, etc. —
+ *     ships the buffer to the server's jedi endpoint, which prepends a
+ *     prelude that types `df` as a real DataFrame with the live column set.
+ *
+ *  In-flight requests are aborted whenever a new completion fires, so rapid
+ *  typing doesn't pile up stale responses. */
+function makeCompletionSource(schema: CodePlotSchema | null) {
+  let inflight: AbortController | null = null;
 
-  // Helper: turn a string list into CompletionResult options of `type`.
-  const opts = (
-    items: string[], type = "method", detail?: string,
-  ) => items.map((label) => ({ label, type, ...(detail ? { detail } : {}) }));
-
-  const LOCALS = [
-    { label: "df",         type: "variable", detail: "DataFrame of runs in scope" },
-    { label: "fig",        type: "variable", detail: "matplotlib Figure" },
-    { label: "ax",         type: "variable", detail: "matplotlib Axes" },
-    { label: "plt",        type: "namespace", detail: "matplotlib.pyplot" },
-    { label: "sns",        type: "namespace", detail: "seaborn" },
-    { label: "np",         type: "namespace", detail: "numpy" },
-    { label: "pd",         type: "namespace", detail: "pandas" },
-    { label: "load_array", type: "function", detail: "(name) → (n_runs, T) ndarray" },
-  ];
-
-  return (ctx: import("@codemirror/autocomplete").CompletionContext) => {
+  return async (
+    ctx: import("@codemirror/autocomplete").CompletionContext,
+  ): Promise<import("@codemirror/autocomplete").CompletionResult | null> => {
     const cols = schema?.df_columns ?? [];
     const arrayObs = schema?.array_observables ?? [];
 
-    // df["…"] or df['…']  — bracket access
-    const bracket = ctx.matchBefore(/df\[\s*["'][^"']*$/);
+    // df[…   /  df[[…   — no opening quote yet. Suggest quoted column
+    // names so accepting `Re` inserts `"Re"`. Covers the "I typed `df[`
+    // and want to see what columns exist" path.
+    const bareBracket = ctx.matchBefore(/df\[\[?\s*(?:["'][^"']*["']\s*,\s*)*(\w*)$/);
+    if (bareBracket) {
+      const tail = bareBracket.text.match(/(\w*)$/)![1];
+      return {
+        from: bareBracket.to - tail.length,
+        options: cols.map((c) => ({
+          label:  c,
+          type:   "property",
+          apply:  `"${c}"`,
+        })),
+        validFor: /^\w*$/,
+      };
+    }
+
+    // df["…"] / df['…'] — single column. Also df[["a", "b", "…"]] — list
+    // of columns; the optional second `[` and the (quoted-comma-)* prefix
+    // cover already-typed entries.
+    const bracket = ctx.matchBefore(
+      /df\[\[?\s*(?:["'][^"']*["']\s*,\s*)*["'][^"']*$/,
+    );
     if (bracket) {
       const quoteIdx = Math.max(
         bracket.text.lastIndexOf('"'),
@@ -130,54 +104,7 @@ function makeCompletionSource(
       };
     }
 
-    // df["X"].method — column-as-Series → suggest Series methods
-    const seriesDot = ctx.matchBefore(/df\[\s*["'][^"']+["']\s*\]\.\w*$/);
-    if (seriesDot) {
-      const lastDot = seriesDot.text.lastIndexOf(".");
-      return {
-        from: seriesDot.from + lastDot + 1,
-        options: opts(SERIES_METHODS, "method", "Series"),
-        validFor: /^\w*$/,
-      };
-    }
-
-    // df.X — attribute access. Mix columns + DataFrame methods so both
-    // df.L and df.sort_values land. Columns first for the demo workflow.
-    const dot = ctx.matchBefore(/df\.\w*$/);
-    if (dot) {
-      const dotIdx = dot.text.indexOf(".");
-      return {
-        from: dot.from + dotIdx + 1,
-        options: [
-          ...cols.map((c) => ({ label: c, type: "property", detail: "column" })),
-          ...opts(DF_METHODS, "method", "DataFrame"),
-        ],
-        validFor: /^\w*$/,
-      };
-    }
-
-    // ax.X / fig.X / plt.X / np.X / sns.X / pd.X — namespace dot access.
-    for (const [name, list, detail] of [
-      ["ax",  AX_METHODS,  "Axes"],
-      ["fig", AX_METHODS,  "Figure"],          // overlap is good-enough
-      ["plt", PLT_FUNCS,   "pyplot"],
-      ["np",  NP_FUNCS,    "numpy"],
-      ["sns", SNS_FUNCS,   "seaborn"],
-      ["pd",  PD_FUNCS,    "pandas"],
-    ] as const) {
-      const re = new RegExp(`\\b${name}\\.\\w*$`);
-      const m = ctx.matchBefore(re);
-      if (m) {
-        const lastDot = m.text.lastIndexOf(".");
-        return {
-          from: m.from + lastDot + 1,
-          options: opts(list, "method", detail),
-          validFor: /^\w*$/,
-        };
-      }
-    }
-
-    // load_array("…")
+    // load_array("…") — array observable names.
     const la = ctx.matchBefore(/load_array\(\s*["'][^"']*$/);
     if (la) {
       const quoteIdx = Math.max(
@@ -191,20 +118,42 @@ function makeCompletionSource(
       };
     }
 
-    // Bare identifier — propose locals + columns + array obs.
-    const word = ctx.matchBefore(/\w+/);
-    if (!word && !ctx.explicit) return null;
+    // Everything else → jedi. Trigger when there's a word char before the
+    // cursor, when we're sitting right after a `.`, or on explicit invoke.
+    const word = ctx.matchBefore(/\w*$/);
+    const before = ctx.state.sliceDoc(Math.max(0, ctx.pos - 1), ctx.pos);
+    if (!ctx.explicit && !word?.text && before !== ".") return null;
+
+    const lineInfo = ctx.state.doc.lineAt(ctx.pos);
+    const line = lineInfo.number;
+    const column = ctx.pos - lineInfo.from;
+
+    inflight?.abort();
+    inflight = new AbortController();
+    const signal = inflight.signal;
+    let result;
+    try {
+      result = await api.codePlotComplete({
+        source: ctx.state.doc.toString(),
+        line,
+        column,
+        df_columns: cols,
+        array_observables: arrayObs,
+      }, signal);
+    } catch {
+      return null;   // aborted or network error — let CM keep typing
+    }
+    if (signal.aborted) return null;
+
     return {
-      from: word ? word.from : ctx.pos,
-      options: [
-        ...LOCALS,
-        ...cols.map((c) => ({ label: `df["${c}"]`, type: "property",
-                              detail: "df column" })),
-      ],
+      from: word?.from ?? ctx.pos,
+      options: result.completions.map((c) => ({
+        label:  c.label,
+        type:   c.type,
+        detail: c.detail ?? undefined,
+      })),
       validFor: /^\w*$/,
     };
-    // unused: acMod (kept for type-import side effect on the function param)
-    void acMod;
   };
 }
 

@@ -1529,14 +1529,111 @@ def code_plot_schema(uuid: str):
             run_uuids.append(ru)
             if rec.get("sweep_uuid"):
                 sweep_uuid_by_run[ru] = rec["sweep_uuid"]
+
+    # Empty curation → fall back to catalogue-wide column union so the
+    # editor has SOMETHING to autocomplete against. Render path keeps
+    # the strict `[]` = "no sweeps" semantics.
+    if not df_cols and not sweep_uuids:
+        fallback = _code_plot_payload(sweep_uuids=None)
+        for rec in fallback["df_records"]:
+            df_cols.update(rec.keys())
+        # array obs from the fallback too, since `load_array` autocomplete
+        # would otherwise also be empty.
+        array_keys = fallback["array_keys_by_obs"]
+    else:
+        array_keys = payload["array_keys_by_obs"]
     return {
         "df_columns": sorted(df_cols),
-        "array_observables": sorted(payload["array_keys_by_obs"]),
+        "array_observables": sorted(array_keys),
         "n_runs": len(payload["df_records"]),
         # Per-run scope uses these for the preview-run picker + promote.
         "run_uuids": run_uuids,
         "sweep_uuid_by_run": sweep_uuid_by_run,
     }
+
+
+class CodePlotCompleteRequest(BaseModel):
+    source:   str
+    line:     int          # 1-indexed (jedi convention)
+    column:   int          # 0-indexed
+    df_columns:        list[str] = []
+    array_observables: list[str] = []
+
+
+_JEDI_TYPE_MAP = {
+    "module":    "namespace",
+    "class":     "class",
+    "instance":  "variable",
+    "function":  "function",
+    "param":     "variable",
+    "path":      "text",
+    "keyword":   "keyword",
+    "property":  "property",
+    "statement": "variable",
+}
+
+
+def _codeplot_prelude(
+    df_columns: list[str], array_observables: list[str],
+) -> str:
+    """A stub jedi reads to know what `df`, `ax`, `load_array` etc. are.
+
+    `df` is initialized as a literal DataFrame so jedi infers both the type
+    AND the column set — so `df.<col>`, `df["…"]`, `df.groupby(...).agg(...)`
+    chains all resolve. seaborn is best-effort: imported in a try/except so
+    completion still works when seaborn is missing from the env."""
+    cols = df_columns or ["run_uuid", "status", "sweep_uuid", "sweep_name"]
+    # Quote-safe: column names can in principle contain dots/spaces; the
+    # backtick repr is fine for jedi which only reads the string content.
+    df_init = ", ".join(f'{json.dumps(c)}: [0.0]' for c in cols)
+    return (
+        "import pandas as pd\n"
+        "import numpy as np\n"
+        "import matplotlib.pyplot as plt\n"
+        "from matplotlib.figure import Figure\n"
+        "from matplotlib.axes import Axes\n"
+        "try:\n"
+        "    import seaborn as sns\n"
+        "except ImportError:\n"
+        "    sns = None  # type: ignore\n"
+        f"df: pd.DataFrame = pd.DataFrame({{{df_init}}})\n"
+        "row = df.iloc[0]\n"
+        "fig: Figure = plt.figure()\n"
+        "ax: Axes = fig.add_subplot()\n"
+        "def load_array(name: str) -> np.ndarray: ...\n"
+        f"# array obs: {', '.join(array_observables) or '(none)'}\n"
+        "# --- user code below ---\n"
+    )
+
+
+@router.post("/codeplot/complete")
+def codeplot_complete(req: CodePlotCompleteRequest):
+    """jedi-backed Python completion for the code_plot editor.
+
+    The client passes its current schema (df_columns + array_observables);
+    we synthesize a prelude so jedi sees a typed `df`/`ax`/`fig`/... and
+    returns completions for arbitrary chained expressions."""
+    import jedi
+    prelude = _codeplot_prelude(req.df_columns, req.array_observables)
+    full_source = prelude + req.source
+    line_offset = prelude.count("\n")
+    try:
+        script = jedi.Script(code=full_source)
+        completions = script.complete(
+            line=req.line + line_offset, column=req.column,
+        )
+    except Exception as e:
+        # Jedi parser errors on half-typed source are routine — return empty
+        # rather than 500ing so the editor stays responsive.
+        return {"completions": [], "error": str(e)[:120]}
+    out: list[dict] = []
+    for c in completions[:80]:
+        out.append({
+            "label":  c.name,
+            "type":   _JEDI_TYPE_MAP.get(c.type, "text"),
+            "detail": ((c.description or "").splitlines() or [""])[0][:80] or None,
+        })
+    return {"completions": out}
 
 
 @router.get("/named-plots/{uuid}/render")
