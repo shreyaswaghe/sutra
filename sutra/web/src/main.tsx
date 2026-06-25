@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createRouter } from "@tanstack/react-router";
 
 import { routeTree } from "@/router";
+import { subscribeBroadcasts } from "@/lib/broadcast";
 import "@/index.css";
 
 const queryClient = new QueryClient({
@@ -14,6 +15,10 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// Cross-tab cache invalidation. Every other Sutra tab listening on the same
+// BroadcastChannel will refetch matching keys when this tab mutates state.
+subscribeBroadcasts(queryClient);
 
 const router = createRouter({
   routeTree,

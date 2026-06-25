@@ -1,22 +1,44 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useCatalogueSummary } from "@/lib/queries";
 import { useTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { ChatPanel } from "@/components/ChatPanel";
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const [chatOpen, setChatOpen] = useState(false);
+
+  // ⌘-K / Ctrl-K toggles the chat panel from anywhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setChatOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
     <div className="min-h-screen flex flex-col bg-paper text-ink">
-      <TopBar />
+      <TopBar onToggleChat={() => setChatOpen((v) => !v)} chatOpen={chatOpen} />
       <main className="flex-1">
         <div className="px-6 py-6">{children}</div>
       </main>
       <Footer />
+      <ChatPanel open={chatOpen} onClose={() => setChatOpen(false)} />
     </div>
   );
 }
 
-function TopBar() {
+function TopBar({
+  onToggleChat,
+  chatOpen,
+}: {
+  onToggleChat: () => void;
+  chatOpen: boolean;
+}) {
   const summary = useCatalogueSummary();
   const cat = summary.data?.catalogue;
   const stale = summary.data?.stale.total ?? 0;
@@ -60,6 +82,20 @@ function TopBar() {
               {stale} stale
             </Link>
           )}
+          <button
+            type="button"
+            onClick={onToggleChat}
+            title="Toggle the assistant (⌘-K)"
+            className={cn(
+              "mono text-[10.5px] uppercase tracking-wider border h-7 px-2 inline-flex items-center leading-none transition-colors",
+              chatOpen
+                ? "border-accent text-accent bg-accent-tint"
+                : "border-rule text-ink-fade hover:text-ink hover:border-ink-soft",
+            )}
+          >
+            assistant
+            <span className="ml-1.5 text-ink-fade/70 normal-case">⌘K</span>
+          </button>
           <span className="mono text-[11px] text-ink-fade">
             {summary.isLoading ? "···" : `n=${summary.data?.sweeps.length ?? 0}`}
           </span>

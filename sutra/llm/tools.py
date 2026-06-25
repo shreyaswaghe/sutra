@@ -892,7 +892,9 @@ class ToolHandler:
                 "kind": "navigate",
                 "to":   f"/plots/{plot.uuid}",
                 "label": f"Created plot: {name}",
-                "undo": {"tool": "delete_named_plot", "args": {"plot_uuid": plot.uuid}},
+                # No `undo` — deleting catalogue artifacts via the chat panel
+                # is intentionally not wired up. Users delete plots from the
+                # detail page if they want them gone.
             },
         )
 
@@ -940,27 +942,36 @@ class ToolHandler:
         )
 
     def _tool_set_filter(self, filter: str) -> tuple[str, dict]:
+        action: dict = {
+            "kind": "set_filter",
+            "filter": filter,
+            "label": (f"Filtered to “{filter}”" if filter
+                      else "Cleared filter"),
+        }
+        if filter:
+            # "Undo" for client-state actions doesn't restore the *prior*
+            # filter (we don't capture it) — it just clears. Good enough for
+            # an MVP one-click reset.
+            action["undo"] = {"tool": "set_filter", "args": {"filter": ""}}
         return (
-            (f"Set substring filter to {filter!r}." if filter
-             else "Cleared the substring filter."),
-            {
-                "kind": "set_filter",
-                "filter": filter,
-                "label": (f"Filtered to “{filter}”" if filter
-                          else "Cleared filter"),
-            },
+            f"Set substring filter to {filter!r}." if filter
+             else "Cleared the substring filter.",
+            action,
         )
 
     def _tool_select_runs(self, run_uuids: list[str]) -> tuple[str, dict]:
         # Don't validate that the UUIDs exist — the frontend just highlights
         # whichever ones it finds in the current view. Bad UUIDs become a no-op.
+        action: dict = {
+            "kind": "select_runs",
+            "run_uuids": list(run_uuids),
+            "label": f"Selected {len(run_uuids)} run(s)",
+        }
+        if run_uuids:
+            action["undo"] = {"tool": "select_runs", "args": {"run_uuids": []}}
         return (
             f"Selected {len(run_uuids)} run(s): {run_uuids[:5]}"
             + ("…" if len(run_uuids) > 5 else "")
             + ".",
-            {
-                "kind": "select_runs",
-                "run_uuids": list(run_uuids),
-                "label": f"Selected {len(run_uuids)} run(s)",
-            },
+            action,
         )

@@ -1,5 +1,5 @@
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useSweepDetail } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
 import { StatusDot } from "@/components/StatusDot";
@@ -341,6 +341,24 @@ function RunsTable({
   const [sort, setSort] = useState<SortState>({ col: "id", dir: "asc" });
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<RunFilterKind>("all");
+  const [selectedRunUuids, setSelectedRunUuids] = useState<Set<string>>(new Set());
+
+  // LLM action tools dispatch these custom events. set_filter writes the
+  // search box; select_runs highlights matching rows.
+  useEffect(() => {
+    const onFilter = (e: Event) =>
+      setSearch((e as CustomEvent<{ filter: string }>).detail.filter);
+    const onSelect = (e: Event) =>
+      setSelectedRunUuids(
+        new Set((e as CustomEvent<{ run_uuids: string[] }>).detail.run_uuids),
+      );
+    window.addEventListener("sutra:set-filter", onFilter);
+    window.addEventListener("sutra:select-runs", onSelect);
+    return () => {
+      window.removeEventListener("sutra:set-filter", onFilter);
+      window.removeEventListener("sutra:select-runs", onSelect);
+    };
+  }, []);
 
   // Density + per-column visibility persist via URL so reloads + shared links
   // restore the same column set + row height.
@@ -632,6 +650,7 @@ function RunsTable({
                 ranges={ranges}
                 py={py}
                 navSearch={runNavSearch}
+                selected={selectedRunUuids.has(r.uuid)}
               />
             ))}
           </tbody>
@@ -651,6 +670,7 @@ function RunRow({
   ranges,
   py,
   navSearch,
+  selected,
 }: {
   run: RunRow;
   paramKeys: string[];
@@ -658,6 +678,7 @@ function RunRow({
   ranges: Record<string, { min: number; max: number }>;
   py: string;
   navSearch: Record<string, unknown>;
+  selected?: boolean;
 }) {
   const navigate = useNavigate();
   // Same nav params as in-app clicks, but rendered as a query string for the
@@ -718,6 +739,7 @@ function RunRow({
           "border-b border-rule cursor-pointer",
           "hover:bg-paper-2/60 transition-colors",
           run.is_stale && "bg-accent-tint/30",
+          selected && "ring-1 ring-accent ring-inset bg-accent-tint/50",
         )}
       >
         <td className="px-3 text-center text-ink-fade">

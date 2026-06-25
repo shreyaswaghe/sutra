@@ -1564,6 +1564,30 @@ class ChatRequest(BaseModel):
     run_uuid:    str | None = None   # e.g. "run-abc123"
 
 
+class ToolCallRequest(BaseModel):
+    name: str
+    args: dict
+
+
+@router.post("/llm/tool")
+def llm_tool_call(req: ToolCallRequest):
+    """Invoke a single LLM tool directly — bypasses the chat loop.
+
+    Used by the chat panel's tool-effect "undo" buttons and any UI surface
+    that wants to fire a tool without going through the model. Returns
+    ``{text, action}`` matching what ``ToolHandler.dispatch`` produces."""
+    from ..llm.tools import ToolHandler
+    if _catalogue_id is None or _store is None:
+        raise HTTPException(404, "No catalogue bound")
+    handler = ToolHandler(
+        _store,
+        (_root_path or Path(".")) / ".sutra" / "resources",
+        _catalogue_id,
+    )
+    text, action = handler.dispatch(req.name, req.args)
+    return {"text": text, "action": action}
+
+
 @router.post("/chat")
 def chat(req: ChatRequest):
     """Stream an LLM response as server-sent events."""
