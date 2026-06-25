@@ -1,5 +1,6 @@
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useSweepDetail } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
 import { StatusDot } from "@/components/StatusDot";
@@ -582,81 +583,164 @@ function RunsTable({
         </div>
       </div>
 
-      <div className="overflow-x-auto border-y border-rule">
-        <table className="w-full border-collapse">
-          <thead>
-            <tr className="border-b border-rule bg-paper-2/50">
-              <Th col="bookmarked" sort={sort} onClick={clickHeader} className="w-8 px-3">
-                <span aria-label="bookmark">★</span>
-              </Th>
-              <Th col="uuid" sort={sort} onClick={clickHeader} className="text-left pl-3 pr-6 w-[160px]">
-                run
-              </Th>
-              <Th col="status" sort={sort} onClick={clickHeader} className="text-left px-3 w-[110px]">
-                status
-              </Th>
-              {visibleParams.map((p) => (
-                <Th
-                  key={p}
-                  col={`p:${p}`}
-                  sort={sort}
-                  onClick={clickHeader}
-                  onCopy={() => headerCopy.copy(p)}
-                  copyText={p}
-                  copyHint="copy name"
-                  copied={headerCopy.lastCopied === p}
-                  className="text-right px-3 mono text-[11px] uppercase tracking-wider"
-                  title={p}
-                >
-                  {p}
-                </Th>
-              ))}
-              {visibleScalars.map((o) => (
-                <Th
-                  key={o.id}
-                  col={`o:${o.name}`}
-                  sort={sort}
-                  onClick={clickHeader}
-                  onCopy={() => headerCopy.copy(o.uuid)}
-                  copyText={o.uuid}
-                  copyHint="copy uuid"
-                  copied={headerCopy.lastCopied === o.uuid}
-                  className="text-right px-3 mono text-[11px] uppercase tracking-wider"
-                  title={o.unit ? `${o.name} (${o.unit})` : o.name}
-                >
-                  {o.name}
-                </Th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className={cn("mono text-[12.5px] tabular", py)}>
-            {sorted.length === 0 && (
-              <tr>
-                <td
-                  colSpan={3 + visibleParams.length + visibleScalars.length}
-                  className="text-center py-12 text-ink-fade italic"
-                >
-                  no runs yet — invoke{" "}
-                  <span className="not-italic">sweep.run()</span> to populate
-                </td>
-              </tr>
-            )}
-            {sorted.map((r) => (
-              <RunRow
-                key={r.id}
-                run={r}
-                paramKeys={visibleParams}
-                scalarObs={visibleScalars}
-                ranges={ranges}
-                py={py}
-                navSearch={runNavSearch}
-                selected={selectedRunUuids.has(r.uuid)}
-              />
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <VirtualizedRunsTable
+        sorted={sorted}
+        sort={sort}
+        clickHeader={clickHeader}
+        visibleParams={visibleParams}
+        visibleScalars={visibleScalars}
+        headerCopy={headerCopy}
+        ranges={ranges}
+        py={py}
+        density={density}
+        runNavSearch={runNavSearch}
+        selectedRunUuids={selectedRunUuids}
+      />
     </section>
+  );
+}
+
+
+// ─── Virtualized table ─────────────────────────────────────────────────
+//
+// The runs table can hit 1000+ rows on real sweeps. Without virtualization,
+// React renders every <tr> + its per-row useContextMenu hook, paying for a
+// huge layout pass on each filter/sort/density flip. The virtualizer
+// renders only the slice currently in view (plus a small overscan buffer)
+// and uses padding rows to preserve total scroll height — table semantics
+// stay intact for screen readers.
+
+const ROW_HEIGHT_PX: Record<TableDensity, number> = {
+  compact: 28,
+  dense:   20,
+};
+
+function VirtualizedRunsTable({
+  sorted, sort, clickHeader,
+  visibleParams, visibleScalars, headerCopy,
+  ranges, py, density, runNavSearch, selectedRunUuids,
+}: {
+  sorted: RunRow[];
+  sort: SortState;
+  clickHeader: (col: string) => void;
+  visibleParams: string[];
+  visibleScalars: Observable[];
+  headerCopy: ReturnType<typeof useDblCopy>;
+  ranges: Record<string, { min: number; max: number }>;
+  py: string;
+  density: TableDensity;
+  runNavSearch: Record<string, unknown>;
+  selectedRunUuids: Set<string>;
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const colCount = 3 + visibleParams.length + visibleScalars.length;
+  const estimateSize = ROW_HEIGHT_PX[density];
+
+  const virtualizer = useVirtualizer({
+    count: sorted.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => estimateSize,
+    overscan: 8,
+  });
+  const items = virtualizer.getVirtualItems();
+  const total = virtualizer.getTotalSize();
+  const padTop    = items.length ? items[0].start : 0;
+  const padBottom = items.length ? total - items[items.length - 1].end : 0;
+
+  return (
+    <div
+      ref={scrollRef}
+      // Cap visible table height at 70vh so the rest of the page (visual
+      // grids, plots) stays reachable without scrolling past 1000 rows.
+      className="overflow-auto border-y border-rule"
+      style={{ maxHeight: "70vh" }}
+    >
+      <table className="w-full border-collapse">
+        <thead className="sticky top-0 bg-paper z-10">
+          <tr className="border-b border-rule bg-paper-2/50">
+            <Th col="bookmarked" sort={sort} onClick={clickHeader} className="w-8 px-3">
+              <span aria-label="bookmark">★</span>
+            </Th>
+            <Th col="uuid" sort={sort} onClick={clickHeader} className="text-left pl-3 pr-6 w-[160px]">
+              run
+            </Th>
+            <Th col="status" sort={sort} onClick={clickHeader} className="text-left px-3 w-[110px]">
+              status
+            </Th>
+            {visibleParams.map((p) => (
+              <Th
+                key={p}
+                col={`p:${p}`}
+                sort={sort}
+                onClick={clickHeader}
+                onCopy={() => headerCopy.copy(p)}
+                copyText={p}
+                copyHint="copy name"
+                copied={headerCopy.lastCopied === p}
+                className="text-right px-3 mono text-[11px] uppercase tracking-wider"
+                title={p}
+              >
+                {p}
+              </Th>
+            ))}
+            {visibleScalars.map((o) => (
+              <Th
+                key={o.id}
+                col={`o:${o.name}`}
+                sort={sort}
+                onClick={clickHeader}
+                onCopy={() => headerCopy.copy(o.uuid)}
+                copyText={o.uuid}
+                copyHint="copy uuid"
+                copied={headerCopy.lastCopied === o.uuid}
+                className="text-right px-3 mono text-[11px] uppercase tracking-wider"
+                title={o.unit ? `${o.name} (${o.unit})` : o.name}
+              >
+                {o.name}
+              </Th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className={cn("mono text-[12.5px] tabular", py)}>
+          {sorted.length === 0 ? (
+            <tr>
+              <td colSpan={colCount} className="text-center py-12 text-ink-fade italic">
+                no runs yet — invoke{" "}
+                <span className="not-italic">sweep.run()</span> to populate
+              </td>
+            </tr>
+          ) : (
+            <>
+              {padTop > 0 && (
+                <tr style={{ height: padTop }}>
+                  <td colSpan={colCount} aria-hidden />
+                </tr>
+              )}
+              {items.map((vi) => {
+                const r = sorted[vi.index];
+                return (
+                  <RunRow
+                    key={r.id}
+                    run={r}
+                    paramKeys={visibleParams}
+                    scalarObs={visibleScalars}
+                    ranges={ranges}
+                    py={py}
+                    navSearch={runNavSearch}
+                    selected={selectedRunUuids.has(r.uuid)}
+                  />
+                );
+              })}
+              {padBottom > 0 && (
+                <tr style={{ height: padBottom }}>
+                  <td colSpan={colCount} aria-hidden />
+                </tr>
+              )}
+            </>
+          )}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

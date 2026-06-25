@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.requests import Request
@@ -38,6 +39,11 @@ def create_app(catalogue_path: str | Path) -> FastAPI:
     init_stores(store, array_store, resource_store, root, event_bus)
 
     app = FastAPI(title="Sutra", description="Research catalogue API")
+    # GZip JSON responses + the JS bundle. min_size=500 skips tiny payloads
+    # where compression overhead beats the bytes saved. PNG/HDF5 binaries
+    # are already compressed and GZipMiddleware honors Content-Encoding so
+    # it doesn't double-compress them.
+    app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=5)
     app.include_router(router, prefix="/api")
     _mount_api_docs(app)
     _mount_react_bundle(app)
