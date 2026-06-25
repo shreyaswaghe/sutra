@@ -1323,10 +1323,11 @@ def update_named_plot_route(uuid: str, req: UpdateNamedPlotRequest):
         _store.update_named_plot_config_by_id(plot.id, req.config)
     if req.name is not None and req.name != plot.name:
         _store.upsert_named_plot(
-            _catalogue_id, req.name,
-            json.loads(plot.config_json) if plot.config_json else {},
+            catalogue_id=_catalogue_id,
+            name=req.name,
+            config=json.loads(plot.config_json) if plot.config_json else {},
             bookmarked=plot.bookmarked,
-            db_id=plot.uuid,
+            uuid=plot.uuid,
         )
     # req.sweep_ids is legacy — sources are driven by config.sweep_uuids
     # (null = auto across all catalogue sweeps, list = curated picks).

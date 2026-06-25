@@ -1131,6 +1131,7 @@ class Store:
                     .where(NamedPlot.catalogue_id == catalogue_id, NamedPlot.name == name)
                 ).first()
             if row:
+                row.name = name              # honour rename-on-upsert
                 row.config_json = config_json
                 row.bookmarked = bookmarked
                 row.updated_at = now
