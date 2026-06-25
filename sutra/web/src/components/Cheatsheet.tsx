@@ -8,6 +8,7 @@ const ROWS: Row[] = [
   { section: "Global" },
   { keys: "⌘ K",    desc: "Quick jump (sweep, run, plot, resource)" },
   { keys: "⌘ J",    desc: "Toggle assistant panel" },
+  { keys: "⌘ B",    desc: "Toggle left pane" },
   { keys: "?",      desc: "Show this cheatsheet" },
   { keys: "Esc",    desc: "Close overlay / popup" },
   { section: "Code-plot editor" },

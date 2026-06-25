@@ -4,16 +4,25 @@ import {
   createRoute,
   Outlet,
 } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
 
 import { AppShell } from "@/components/AppShell";
-import { HomePage } from "@/routes/HomePage";
-import { SweepDetailPage } from "@/routes/SweepDetailPage";
-import { RunDetailPage } from "@/routes/RunDetailPage";
-import { PlotsIndexPage } from "@/routes/PlotsIndexPage";
-import { PlotDetailPage } from "@/routes/PlotDetailPage";
-import { PlotEditPage } from "@/routes/PlotEditPage";
-import { ResourceDetailPage } from "@/routes/ResourceDetailPage";
-import { ResourcesIndexPage } from "@/routes/ResourcesIndexPage";
+
+// Routes are code-split — each page lands in its own chunk and is fetched
+// on first navigation. The initial bundle stays small enough that the
+// home page paints fast even on a cold cache.
+const HomePage           = lazy(() => import("@/routes/HomePage").then(m => ({ default: m.HomePage })));
+const SweepDetailPage    = lazy(() => import("@/routes/SweepDetailPage").then(m => ({ default: m.SweepDetailPage })));
+const RunDetailPage      = lazy(() => import("@/routes/RunDetailPage").then(m => ({ default: m.RunDetailPage })));
+const PlotsIndexPage     = lazy(() => import("@/routes/PlotsIndexPage").then(m => ({ default: m.PlotsIndexPage })));
+const PlotDetailPage     = lazy(() => import("@/routes/PlotDetailPage").then(m => ({ default: m.PlotDetailPage })));
+const PlotEditPage       = lazy(() => import("@/routes/PlotEditPage").then(m => ({ default: m.PlotEditPage })));
+const ResourceDetailPage = lazy(() => import("@/routes/ResourceDetailPage").then(m => ({ default: m.ResourceDetailPage })));
+const ResourcesIndexPage = lazy(() => import("@/routes/ResourcesIndexPage").then(m => ({ default: m.ResourcesIndexPage })));
+
+const RouteFallback = (
+  <div className="eyebrow text-ink-fade py-12">loading…</div>
+);
 
 interface RouterContext {
   queryClient: QueryClient;
@@ -108,7 +117,9 @@ function parseSlices(value: unknown): Record<string, string | null> {
 const rootRoute = createRootRouteWithContext<RouterContext>()({
   component: () => (
     <AppShell>
-      <Outlet />
+      <Suspense fallback={RouteFallback}>
+        <Outlet />
+      </Suspense>
     </AppShell>
   ),
 });

@@ -5,6 +5,8 @@ import { useTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { CommandPalette } from "@/components/CommandPalette";
 import { Cheatsheet } from "@/components/Cheatsheet";
+import { LeftPane } from "@/components/LeftPane";
+import { useSplitter } from "@/lib/useSplitter";
 
 // ChatPanel pulls in markdown + katex + codemirror autocomplete — heavy.
 // Defer it until the user actually opens the panel (⌘-J) so the home
@@ -30,9 +32,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [chatOpen,    setChatOpen]    = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sheetOpen,   setSheetOpen]   = useState(false);
+  const split = useSplitter({
+    storageKey: "sutra:left-pane-width",
+    initial: 220, min: 180, max: 420,
+  });
 
-  // ⌘K → palette · ⌘J → assistant · ? → cheatsheet.
-  // `?` is guarded against text inputs so it doesn't fire while typing.
+  // ⌘K → palette · ⌘J → assistant · ? → cheatsheet · ⌘B → toggle left pane.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -46,6 +51,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         setChatOpen((v) => !v);
         return;
       }
+      if (mod && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        split.toggle();
+        return;
+      }
       if (e.key === "?" && !mod && !e.altKey && !isTypingTarget(e.target)) {
         e.preventDefault();
         setSheetOpen((v) => !v);
@@ -53,14 +63,36 @@ export function AppShell({ children }: { children: ReactNode }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [split]);
+
+  // When collapsed the pane shrinks to a thin rail; when hidden it's
+  // zero-width. We pick "rail" mode so the user can still see the section
+  // letters and click to expand.
+  const leftWidth = split.collapsed ? 36 : split.width;
 
   return (
     <div className="min-h-screen flex flex-col bg-paper text-ink">
       <TopBar onToggleChat={() => setChatOpen((v) => !v)} chatOpen={chatOpen} />
-      <main className="flex-1">
-        <div className="px-6 py-6">{children}</div>
-      </main>
+      <div className="flex-1 flex min-h-0">
+        <aside
+          style={{ width: leftWidth }}
+          className="shrink-0 flex flex-col"
+        >
+          <LeftPane collapsed={split.collapsed} />
+        </aside>
+        {/* 4-px drag handle that widens on hover. Cursor changes via
+            the global style flip in useSplitter while dragging. */}
+        <div
+          {...split.handleProps}
+          onDoubleClick={split.toggle}
+          className="w-1 shrink-0 cursor-col-resize bg-rule hover:bg-accent transition-colors"
+          title={split.collapsed ? "Drag to expand · ⌘B to toggle"
+                                 : "Drag to resize · double-click or ⌘B to collapse"}
+        />
+        <main className="flex-1 min-w-0 overflow-x-auto">
+          <div className="px-6 py-6">{children}</div>
+        </main>
+      </div>
       <Footer onShowCheatsheet={() => setSheetOpen(true)} />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       <Cheatsheet     open={sheetOpen}   onClose={() => setSheetOpen(false)} />
