@@ -895,7 +895,11 @@ class Sweep:
         """
         import io as _io
 
-        git_info = check_clean(allow_dirty=allow_dirty)
+        # Check the catalogue's repo (i.e. the user's research project),
+        # not whatever the shell's CWD happens to be. This stops Sutra
+        # from accidentally watching its OWN repo when a user runs the
+        # tutorials/examples from inside the sutra checkout.
+        git_info = check_clean(cwd=self._catalogue_path, allow_dirty=allow_dirty)
         provenance: dict = {
             "argv": sys.argv[:],
             "commands": [],
@@ -977,7 +981,7 @@ class Sweep:
         Raises DirtyRepositoryError if the working tree has uncommitted changes.
         Returns a list of Run objects.
         """
-        git_info = check_clean(allow_dirty=allow_dirty)
+        git_info = check_clean(cwd=self._catalogue_path, allow_dirty=allow_dirty)
         provenance: dict = {
             "argv": sys.argv[:],
             "commands": [],

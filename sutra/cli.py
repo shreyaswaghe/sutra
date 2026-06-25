@@ -687,7 +687,9 @@ def run_cmd(
             parameters[k.strip()] = v.strip()
 
     # ── Build provenance ──────────────────────────────────────────────────
-    git_info = check_clean(allow_dirty=allow_dirty)
+    # Resolve git state against the catalogue's path (the user's project),
+    # not the shell's CWD. Matches the SDK's behaviour.
+    git_info = check_clean(cwd=Path(path).resolve(), allow_dirty=allow_dirty)
     provenance: dict = {
         "argv": sys.argv[:],
         "commands": [],
