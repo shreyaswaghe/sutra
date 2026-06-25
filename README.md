@@ -21,7 +21,7 @@ Sutra is for that.
 ```bash
 git clone <repo-url> sutra && cd sutra
 uv sync                                  # installs everything
-uv run python demo.py                    # populates 5 example sims + opens the UI
+uv run sutra demo                        # populates 5 example sims + opens the UI
 ```
 
 Then open <http://localhost:8000>. Five sweeps land in your browser

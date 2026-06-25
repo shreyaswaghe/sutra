@@ -83,6 +83,89 @@ def docs_cmd() -> None:
     click.echo("Browse at http://<sutra-server>/docs/api/ once `sutra serve` is running.")
 
 
+# ── demo ───────────────────────────────────────────────────────────────────
+
+_DEMO_SIMS = ["heat", "ising", "cpm", "sir", "lorenz"]
+
+
+@main.command("demo")
+@click.option("--path", default="./sutra_demo", show_default=True,
+              help="Catalogue directory (created if absent).")
+@click.option("--full", is_flag=True,
+              help="Use full parameter grids (~10 min) instead of quick (~30 s).")
+@click.option("--no-serve", is_flag=True,
+              help="Only populate; don't start the web server.")
+@click.option("--port", default=8000, show_default=True)
+@click.option("--reset", is_flag=True,
+              help="Delete existing catalogue before populating.")
+@click.option("--only", default=",".join(_DEMO_SIMS), show_default=True,
+              help=f"Comma-separated sim subset. Choices: {_DEMO_SIMS}")
+def demo_cmd(path: str, full: bool, no_serve: bool, port: int,
+             reset: bool, only: str) -> None:
+    """Populate a demo catalogue with five physics sims and serve it.
+
+    Bundled sims: heat, ising, cpm, sir, lorenz — each demonstrates a
+    different Sutra surface (scalars, arrays, image_sets, resources,
+    studies). Requires examples/ at the repo root, so this command
+    works from a cloned + editable-installed checkout.
+    """
+    import shutil
+
+    repo_root = Path(__file__).resolve().parents[1]
+    examples_dir = repo_root / "examples"
+    if not examples_dir.exists():
+        click.echo(
+            "Error: examples/ not found next to the sutra package. "
+            "`sutra demo` only works from a cloned repo with an editable "
+            "install (`uv sync` from the repo root). For a non-editable "
+            "install, write your own launch script.",
+            err=True,
+        )
+        sys.exit(1)
+    # examples/ is at the repo root, not a package on sys.path by default.
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+
+    # Lazy imports — examples pull in matplotlib / h5py / numpy which
+    # we don't want loading for unrelated CLI commands.
+    from sutra import Catalogue
+    import examples.heat   as heat
+    import examples.ising  as ising
+    import examples.cpm    as cpm
+    import examples.sir    as sir
+    import examples.lorenz as lorenz
+    sims = {"heat": heat, "ising": ising, "cpm": cpm, "sir": sir, "lorenz": lorenz}
+
+    selected = [s.strip() for s in only.split(",") if s.strip()]
+    unknown = set(selected) - set(_DEMO_SIMS)
+    if unknown:
+        click.echo(f"Error: unknown sim(s): {sorted(unknown)}; "
+                   f"choose from {_DEMO_SIMS}", err=True)
+        sys.exit(1)
+
+    cat_path = Path(path)
+    if reset and cat_path.exists():
+        shutil.rmtree(cat_path)
+        click.echo(f"Removed {cat_path}")
+
+    if not (cat_path / ".sutra" / "catalogue.db").exists():
+        cat = Catalogue.open(cat_path, name="Sutra physics demo")
+        mode = "full" if full else "quick"
+        click.echo(f"Populating {cat_path} ({mode} mode, sims: {', '.join(selected)})")
+        for name in selected:
+            click.echo(f"\n── {name} ──")
+            sims[name].populate(cat, quick=not full)
+        click.echo("\nDone.")
+    else:
+        click.echo(f"Catalogue already exists at {cat_path} (use --reset to repopulate)")
+
+    if not no_serve:
+        import uvicorn
+        from .api.app import create_app
+        click.echo(f"\nOpen http://localhost:{port} in your browser\n")
+        uvicorn.run(create_app(cat_path), host="127.0.0.1", port=port)
+
+
 # ── ls ─────────────────────────────────────────────────────────────────────
 
 @main.command("ls")
