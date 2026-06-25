@@ -43,6 +43,31 @@ def test_bad_scope_rejected():
         )
 
 
+def test_extractor_decorator_registers_extractor(tmp_path):
+    """@sweep.extractor / @sweep.visualizer are pure sugar over add_*: they
+    must push the same ExtractorDef the imperative form does."""
+    from sutra import Catalogue, Observable
+
+    cat = Catalogue.open(tmp_path / "cat", reset=True)
+    cat.declare_observables([Observable("result.x", dtype="scalar")])
+    sweep = cat.create_sweep(
+        name="sw", parameters={"a": [1]},
+        observables=["result.x"],
+    )
+    assert sweep._extractors == []
+
+    @sweep.extractor(observable="result.x", resource="trace.txt")
+    def my_extractor(path):
+        return float(path.read_text().strip())
+
+    assert len(sweep._extractors) == 1
+    edef = sweep._extractors[0]
+    assert edef.observable == "result.x"
+    assert edef.resource_name == "trace.txt"
+    # Decorator returns the function unchanged so it remains callable.
+    assert my_extractor is edef.fn
+
+
 def test_config_shape_matches_ui_editor():
     cfg = _build_plot_config(
         source="ax.scatter([0,1],[0,1])",

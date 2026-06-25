@@ -798,6 +798,36 @@ class Sweep:
         """
         self._extractors.append(ExtractorDef(observable=observable, resource_name=resource, fn=fn))
 
+    def extractor(self, *, observable: str, resource: str) -> Callable:
+        """Decorator equivalent of :meth:`add_extractor`. Sugar — same shape, real
+        function names + docstrings instead of inline lambdas::
+
+            @sweep.extractor(observable="result.energy", resource="trajectory.h5")
+            def final_energy(path):
+                import h5py
+                with h5py.File(path) as f:
+                    return float(f["E"][-1])
+        """
+        def deco(fn: Callable[[Path], Any]) -> Callable:
+            self.add_extractor(observable, resource, fn)
+            return fn
+        return deco
+
+    def visualizer(self, *, observable: str, resource: str) -> Callable:
+        """Decorator equivalent of :meth:`add_visualizer`. The decorated function
+        returns image data (PIL.Image, ndarray, Path, bytes, or a list thereof)::
+
+            @sweep.visualizer(observable="result.attractor", resource="trajectory.h5")
+            def attractor_png(path):
+                import h5py, matplotlib.pyplot as plt
+                ...
+                return fig_to_bytes(fig)
+        """
+        def deco(fn: Callable[[Path], Any]) -> Callable:
+            self.add_visualizer(observable, resource, fn)
+            return fn
+        return deco
+
     def runs(self) -> list:
         """All Run rows in this sweep."""
         return self._store.list_runs(self._id)
