@@ -1419,8 +1419,9 @@ def _do_render(
 ):
     """Shared render path: payload → cache → worker → audit log → Response.
 
-    Used by both the GET render endpoint and POST render-preview. Returns a
-    starlette Response with PNG body + ETag."""
+    Returns a Response whose body is PNG bytes and whose X-Code-Plot-Stdout
+    header carries the captured stdout (base64 to escape newlines)."""
+    import base64
     import time as _t
     from fastapi.responses import Response
 
@@ -1431,13 +1432,16 @@ def _do_render(
     )
     cached = plot_exec.cache_get(key)
     if cached is not None:
-        png, etag = cached
-        return Response(png, media_type="image/png", headers={"ETag": etag})
+        png, etag, stdout = cached
+        return Response(
+            png, media_type="image/png",
+            headers={"ETag": etag,
+                     "X-Code-Plot-Stdout": base64.b64encode(stdout.encode()).decode()},
+        )
 
     t0 = _t.perf_counter()
-    err: str | None = None
     try:
-        png = plot_exec.render_code_plot(
+        png, stdout = plot_exec.render_code_plot(
             script=source,
             df_records=payload["df_records"],
             array_keys_by_obs=payload["array_keys_by_obs"],
@@ -1445,22 +1449,26 @@ def _do_render(
             figsize=figsize, dpi=dpi,
         )
     except plot_exec.CodePlotError as e:
-        err = e.message
         plot_exec.audit_log(
             log_path=_code_plot_log_path(), plot_uuid=plot_uuid, script=source,
-            success=False, ms=(_t.perf_counter() - t0) * 1000, error=err,
+            success=False, ms=(_t.perf_counter() - t0) * 1000, error=e.message,
         )
-        raise HTTPException(422, {"message": e.message,
+        raise HTTPException(422, {"message":   e.message,
                                   "traceback": e.traceback,
-                                  "line_no":   e.line_no})
+                                  "line_no":   e.line_no,
+                                  "stdout":    e.stdout})
     ms = (_t.perf_counter() - t0) * 1000
     plot_exec.audit_log(
         log_path=_code_plot_log_path(), plot_uuid=plot_uuid, script=source,
         success=True, ms=ms,
     )
     etag = f'W/"{key[:16]}"'
-    plot_exec.cache_put(key, png, etag)
-    return Response(png, media_type="image/png", headers={"ETag": etag})
+    plot_exec.cache_put(key, png, etag, stdout=stdout)
+    return Response(
+        png, media_type="image/png",
+        headers={"ETag": etag,
+                 "X-Code-Plot-Stdout": base64.b64encode(stdout.encode()).decode()},
+    )
 
 
 @router.get("/named-plots/{uuid}/render")

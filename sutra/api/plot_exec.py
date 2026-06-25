@@ -45,10 +45,13 @@ class CodePlotError(Exception):
     """A code_plot script failed at compile or runtime.
 
     The traceback is captured as a string so it round-trips through the
-    process boundary and the HTTP layer cleanly."""
+    process boundary and the HTTP layer cleanly. `stdout` carries any
+    `print()` output produced *before* the exception fired — useful for
+    debugging."""
     message: str
     traceback: str
     line_no: int | None = None
+    stdout: str = ""
 
     def __str__(self) -> str:
         return self.message
@@ -73,8 +76,8 @@ def render_code_plot(
     array_store_path: str,
     figsize: tuple[float, float],
     dpi: int,
-) -> bytes:
-    """Render in a worker process. Returns PNG bytes.
+) -> tuple[bytes, str]:
+    """Render in a worker process. Returns (PNG bytes, captured stdout).
 
     Raises CodePlotError on script failure; raises TimeoutError if the
     worker exceeds _RENDER_TIMEOUT_S."""
@@ -94,10 +97,13 @@ def render_code_plot(
             line_no=None,
         )
     if isinstance(result, _WorkerError):
+        # Worker captured stdout even before the exception — useful for
+        # debugging.
         raise CodePlotError(
             message=result.message,
             traceback=result.traceback,
             line_no=result.line_no,
+            stdout=result.stdout,
         )
     return result
 
@@ -149,11 +155,12 @@ def audit_log(
 
 # ── Cache ─────────────────────────────────────────────────────────────────────
 
-_CACHE: "OrderedDict[str, tuple[bytes, str]]" = OrderedDict()
+_CACHE: "OrderedDict[str, tuple[bytes, str, str]]" = OrderedDict()
 _CACHE_MAX = 100
 
 
-def cache_get(key: str) -> tuple[bytes, str] | None:
+def cache_get(key: str) -> tuple[bytes, str, str] | None:
+    """Returns (png, etag, stdout) on hit."""
     if key in _CACHE:
         # LRU bump
         _CACHE.move_to_end(key)
@@ -161,8 +168,8 @@ def cache_get(key: str) -> tuple[bytes, str] | None:
     return None
 
 
-def cache_put(key: str, png: bytes, etag: str) -> None:
-    _CACHE[key] = (png, etag)
+def cache_put(key: str, png: bytes, etag: str, *, stdout: str = "") -> None:
+    _CACHE[key] = (png, etag, stdout)
     _CACHE.move_to_end(key)
     while len(_CACHE) > _CACHE_MAX:
         _CACHE.popitem(last=False)
@@ -195,6 +202,7 @@ class _WorkerError:
     message: str
     traceback: str
     line_no: int | None
+    stdout: str = ""
 
 
 def _worker_render(
@@ -204,10 +212,13 @@ def _worker_render(
     array_store_path: str,
     figsize: tuple[float, float],
     dpi: int,
-) -> bytes | _WorkerError:
+) -> tuple[bytes, str] | _WorkerError:
     """The actual matplotlib-bearing function — only runs in the worker.
 
-    Imports live here so the parent process never pays matplotlib cost."""
+    Imports live here so the parent process never pays matplotlib cost.
+    stdout from `print()` inside the script is captured via contextlib's
+    redirect_stdout so the editor can show it next to the rendered image."""
+    import contextlib
     import io as _io
     import matplotlib
     matplotlib.use("Agg")
@@ -225,6 +236,7 @@ def _worker_render(
 
     df = pd.DataFrame(df_records)
     fig, ax = plt.subplots(figsize=figsize, dpi=dpi)
+    stdout_buf = _io.StringIO()
 
     # Load arrays lazily inside the worker so we don't pickle them across
     # the process boundary.
@@ -273,14 +285,16 @@ def _worker_render(
     }
 
     try:
-        code = compile(script, "<code_plot>", "exec")
-        exec(code, ns)
+        with contextlib.redirect_stdout(stdout_buf):
+            code = compile(script, "<code_plot>", "exec")
+            exec(code, ns)
     except SyntaxError as e:
         plt.close(fig)
         return _WorkerError(
             message=f"SyntaxError: {e.msg}",
             traceback=_tb.format_exc(),
             line_no=e.lineno,
+            stdout=stdout_buf.getvalue(),
         )
     except Exception as e:
         plt.close(fig)
@@ -294,13 +308,14 @@ def _worker_render(
             message=f"{type(e).__name__}: {e}",
             traceback=tb_lines,
             line_no=line_no,
+            stdout=stdout_buf.getvalue(),
         )
 
     out_fig = ns.get("fig", fig)
     buf = _io.BytesIO()
     out_fig.savefig(buf, format="png", bbox_inches="tight")
     plt.close(out_fig)
-    return buf.getvalue()
+    return buf.getvalue(), stdout_buf.getvalue()
 
 
 # ── Pool lifecycle ────────────────────────────────────────────────────────────

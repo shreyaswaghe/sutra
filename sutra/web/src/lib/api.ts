@@ -474,10 +474,9 @@ export const api = {
   deleteNamedPlot: (uuid: string) =>
     jsonFetch<{ ok: boolean }>(`/api/named-plots/${uuid}`, { method: "DELETE" }),
 
-  /** Preview render for a code_plot. Returns a Response (the PNG body is
-   * served as-is); the caller turns it into a blob URL for the img tag.
-   * Throws a CodePlotError-shaped object on 422 so the UI can render the
-   * traceback inline. */
+  /** Preview render for a code_plot. Returns {blob, stdout} so the caller
+   * can show both the PNG and any print() output. Throws a CodePlotError-
+   * shaped object (now includes .stdout from the failing script) on 422.  */
   renderCodePlotPreview: async (
     uuid: string,
     body: {
@@ -486,7 +485,7 @@ export const api = {
       figsize?: [number, number];
       dpi?: number;
     },
-  ): Promise<Blob> => {
+  ): Promise<{ blob: Blob; stdout: string }> => {
     const r = await fetch(`/api/named-plots/${uuid}/render-preview`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -494,11 +493,24 @@ export const api = {
     });
     if (r.status === 422) {
       const err = (await r.json()) as {
-        detail: { message: string; traceback: string; line_no: number | null };
+        detail: {
+          message: string;
+          traceback: string;
+          line_no: number | null;
+          stdout?: string;
+        };
       };
       throw err.detail;
     }
     if (!r.ok) throw new Error(`render failed: ${r.status} ${r.statusText}`);
-    return r.blob();
+    const blob = await r.blob();
+    const encoded = r.headers.get("X-Code-Plot-Stdout") ?? "";
+    let stdout = "";
+    try {
+      stdout = encoded ? atob(encoded) : "";
+    } catch {
+      stdout = "";
+    }
+    return { blob, stdout };
   },
 };
