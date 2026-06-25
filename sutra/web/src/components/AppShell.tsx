@@ -1,9 +1,15 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { useCatalogueSummary } from "@/lib/queries";
 import { useTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import { ChatPanel } from "@/components/ChatPanel";
+
+// ChatPanel pulls in markdown + katex + codemirror autocomplete — heavy.
+// Defer it until the user actually opens the panel (⌘-K) so the home
+// page bundle stays small.
+const ChatPanel = lazy(() =>
+  import("@/components/ChatPanel").then((m) => ({ default: m.ChatPanel })),
+);
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [chatOpen, setChatOpen] = useState(false);
@@ -27,7 +33,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="px-6 py-6">{children}</div>
       </main>
       <Footer />
-      <ChatPanel open={chatOpen} onClose={() => setChatOpen(false)} />
+      {chatOpen && (
+        <Suspense fallback={null}>
+          <ChatPanel open={chatOpen} onClose={() => setChatOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }
