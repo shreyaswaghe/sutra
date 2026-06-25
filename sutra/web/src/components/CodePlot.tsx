@@ -32,6 +32,75 @@ function makeCompletionSource(
   schema: CodePlotSchema | null,
   acMod: typeof import("@codemirror/autocomplete"),
 ) {
+  // Curated method/attribute lists per known object. Static, not type-aware
+  // — but good enough to keep `df.`, `ax.`, `plt.`, `np.`, `sns.`, `pd.`
+  // from feeling like dead ends. Real pyright-level completion would need
+  // jedi running server-side; this is the ~80%-value bridge.
+  const DF_METHODS = [
+    "head","tail","describe","info","shape","columns","index","dtypes","empty","size",
+    "iloc","loc","at","iat",
+    "sort_values","sort_index","groupby","query","filter","where","mask",
+    "dropna","fillna","isna","notna","duplicated","drop_duplicates","drop","rename",
+    "assign","apply","applymap","map","pipe","transform","agg","aggregate",
+    "merge","join","concat","append","sample","reset_index","set_index",
+    "to_numpy","to_dict","to_csv","to_parquet","to_json",
+    "select_dtypes","astype","copy","memory_usage",
+    "mean","median","sum","std","var","min","max","quantile","corr","cov","count",
+    "plot","hist","value_counts","unique","nunique",
+  ];
+  const SERIES_METHODS = [
+    "head","tail","describe","unique","nunique","value_counts","isna","notna",
+    "dropna","fillna","astype","map","apply","sort_values","sort_index",
+    "mean","median","std","var","sum","min","max","quantile","argmin","argmax",
+    "abs","cumsum","cumprod","cummax","cummin","diff","pct_change","shift",
+    "rolling","expanding","ewm","resample",
+    "to_numpy","to_list","name","dtype","values","index",
+  ];
+  const AX_METHODS = [
+    "plot","scatter","bar","barh","hist","hist2d","hexbin","fill_between","fill_betweenx",
+    "errorbar","step","stem","quiver","contour","contourf","imshow","pcolormesh",
+    "axhline","axvline","axhspan","axvspan","axline","text","annotate","arrow",
+    "set_xlabel","set_ylabel","set_title","set_xlim","set_ylim","set_xscale","set_yscale",
+    "set_xticks","set_yticks","set_xticklabels","set_yticklabels","set_aspect","set_axis_off",
+    "legend","grid","tick_params","minorticks_on","minorticks_off","invert_xaxis","invert_yaxis",
+    "twinx","twiny","get_xlim","get_ylim","get_xticks","get_yticks",
+    "add_patch","add_line","add_collection","add_artist","spines","transAxes",
+  ];
+  const PLT_FUNCS = [
+    "subplots","figure","subplot","subplots_adjust","tight_layout","close","show","savefig",
+    "axes","gca","gcf","sca","clf","cla",
+    "plot","scatter","hist","bar","barh","contour","contourf","imshow","pcolormesh",
+    "xlabel","ylabel","title","xlim","ylim","xscale","yscale","xticks","yticks",
+    "legend","grid","colorbar","tight_layout","setp","getp",
+    "cm","colormaps","rcParams","style",
+  ];
+  const NP_FUNCS = [
+    "array","asarray","zeros","ones","empty","full","arange","linspace","geomspace","logspace",
+    "meshgrid","mgrid","ogrid","random","stack","vstack","hstack","concatenate","split","tile",
+    "mean","median","std","var","sum","min","max","argmin","argmax","cumsum","cumprod","diff",
+    "abs","sign","sqrt","exp","log","log2","log10","sin","cos","tan","arcsin","arccos","arctan","arctan2",
+    "clip","round","floor","ceil","unique","nonzero","where","isnan","isinf","isfinite",
+    "dot","matmul","cross","linalg","fft","interp","gradient","trapz","percentile","quantile",
+    "histogram","histogram2d","corrcoef","cov","ndarray","float64","int64","bool_","nan","inf","pi","e",
+  ];
+  const SNS_FUNCS = [
+    "scatterplot","lineplot","relplot","regplot","lmplot","residplot",
+    "histplot","kdeplot","ecdfplot","rugplot","jointplot","pairplot","displot",
+    "boxplot","violinplot","stripplot","swarmplot","barplot","countplot","pointplot","catplot",
+    "heatmap","clustermap","FacetGrid","PairGrid","JointGrid",
+    "set_theme","set_style","set_palette","color_palette","despine","move_legend",
+  ];
+  const PD_FUNCS = [
+    "DataFrame","Series","Index","read_csv","read_parquet","read_json","read_pickle",
+    "concat","merge","cut","qcut","date_range","to_datetime","to_numeric","isna","notna",
+    "Categorical","Timestamp","Timedelta","DateOffset","options","NA","NaT",
+  ];
+
+  // Helper: turn a string list into CompletionResult options of `type`.
+  const opts = (
+    items: string[], type = "method", detail?: string,
+  ) => items.map((label) => ({ label, type, ...(detail ? { detail } : {}) }));
+
   const LOCALS = [
     { label: "df",         type: "variable", detail: "DataFrame of runs in scope" },
     { label: "fig",        type: "variable", detail: "matplotlib Figure" },
@@ -61,15 +130,51 @@ function makeCompletionSource(
       };
     }
 
-    // df.X — attribute access (uses column names too)
+    // df["X"].method — column-as-Series → suggest Series methods
+    const seriesDot = ctx.matchBefore(/df\[\s*["'][^"']+["']\s*\]\.\w*$/);
+    if (seriesDot) {
+      const lastDot = seriesDot.text.lastIndexOf(".");
+      return {
+        from: seriesDot.from + lastDot + 1,
+        options: opts(SERIES_METHODS, "method", "Series"),
+        validFor: /^\w*$/,
+      };
+    }
+
+    // df.X — attribute access. Mix columns + DataFrame methods so both
+    // df.L and df.sort_values land. Columns first for the demo workflow.
     const dot = ctx.matchBefore(/df\.\w*$/);
     if (dot) {
       const dotIdx = dot.text.indexOf(".");
       return {
         from: dot.from + dotIdx + 1,
-        options: cols.map((c) => ({ label: c, type: "property" })),
+        options: [
+          ...cols.map((c) => ({ label: c, type: "property", detail: "column" })),
+          ...opts(DF_METHODS, "method", "DataFrame"),
+        ],
         validFor: /^\w*$/,
       };
+    }
+
+    // ax.X / fig.X / plt.X / np.X / sns.X / pd.X — namespace dot access.
+    for (const [name, list, detail] of [
+      ["ax",  AX_METHODS,  "Axes"],
+      ["fig", AX_METHODS,  "Figure"],          // overlap is good-enough
+      ["plt", PLT_FUNCS,   "pyplot"],
+      ["np",  NP_FUNCS,    "numpy"],
+      ["sns", SNS_FUNCS,   "seaborn"],
+      ["pd",  PD_FUNCS,    "pandas"],
+    ] as const) {
+      const re = new RegExp(`\\b${name}\\.\\w*$`);
+      const m = ctx.matchBefore(re);
+      if (m) {
+        const lastDot = m.text.lastIndexOf(".");
+        return {
+          from: m.from + lastDot + 1,
+          options: opts(list, "method", detail),
+          validFor: /^\w*$/,
+        };
+      }
     }
 
     // load_array("…")
