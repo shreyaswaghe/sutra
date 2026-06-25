@@ -184,7 +184,21 @@ export function PlotDetailPage() {
           <span className="text-ink">{data.name}</span>
         </div>
         <div className="flex items-baseline gap-x-5 gap-y-2 flex-wrap">
-          <h1 className="serif text-[1.7rem] leading-none tracking-tight font-semibold text-ink">
+          <h1
+            className="serif text-[1.7rem] leading-none tracking-tight font-semibold text-ink hover:text-accent cursor-text transition-colors"
+            title="Click to rename"
+            onClick={async () => {
+              const next = window.prompt("Rename plot:", data.name);
+              if (!next || next === data.name) return;
+              try {
+                await api.updateNamedPlot(plotId, { name: next });
+                qc.invalidateQueries({ queryKey: ["named-plots", plotId] });
+                qc.invalidateQueries({ queryKey: ["named-plots"] });
+              } catch (e) {
+                window.alert(`Rename failed: ${e}`);
+              }
+            }}
+          >
             {data.name}
           </h1>
           <CopyButton
