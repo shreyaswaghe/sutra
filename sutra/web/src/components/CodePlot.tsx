@@ -1,13 +1,107 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const CodeMirror = lazy(() =>
   import("@uiw/react-codemirror").then((m) => ({ default: m.default })),
 );
-const python = () =>
-  import("@codemirror/lang-python").then((m) => m.python());
+const loadExtensions = async (schema: CodePlotSchema | null) => {
+  const [pyMod, acMod] = await Promise.all([
+    import("@codemirror/lang-python"),
+    import("@codemirror/autocomplete"),
+  ]);
+  const py = pyMod.python();
+  const ac = acMod.autocompletion({
+    override: [makeCompletionSource(schema, acMod)],
+  });
+  return [py, ac];
+};
+
+interface CodePlotSchema {
+  df_columns: string[];
+  array_observables: string[];
+  n_runs: number;
+}
+
+/** CodeMirror completion source feeding three classes of suggestion:
+ *  1. Bare locals — df, plt, sns, np, pd, ax, fig, load_array — anywhere.
+ *  2. df.<col> and df["col"] — completes against the live df schema.
+ *  3. load_array("…") — completes against the array observable list. */
+function makeCompletionSource(
+  schema: CodePlotSchema | null,
+  acMod: typeof import("@codemirror/autocomplete"),
+) {
+  const LOCALS = [
+    { label: "df",         type: "variable", detail: "DataFrame of runs in scope" },
+    { label: "fig",        type: "variable", detail: "matplotlib Figure" },
+    { label: "ax",         type: "variable", detail: "matplotlib Axes" },
+    { label: "plt",        type: "namespace", detail: "matplotlib.pyplot" },
+    { label: "sns",        type: "namespace", detail: "seaborn" },
+    { label: "np",         type: "namespace", detail: "numpy" },
+    { label: "pd",         type: "namespace", detail: "pandas" },
+    { label: "load_array", type: "function", detail: "(name) → (n_runs, T) ndarray" },
+  ];
+
+  return (ctx: import("@codemirror/autocomplete").CompletionContext) => {
+    const cols = schema?.df_columns ?? [];
+    const arrayObs = schema?.array_observables ?? [];
+
+    // df["…"] or df['…']  — bracket access
+    const bracket = ctx.matchBefore(/df\[\s*["'][^"']*$/);
+    if (bracket) {
+      const quoteIdx = Math.max(
+        bracket.text.lastIndexOf('"'),
+        bracket.text.lastIndexOf("'"),
+      );
+      return {
+        from: bracket.from + quoteIdx + 1,
+        options: cols.map((c) => ({ label: c, type: "property" })),
+        validFor: /^[^"'\]]*$/,
+      };
+    }
+
+    // df.X — attribute access (uses column names too)
+    const dot = ctx.matchBefore(/df\.\w*$/);
+    if (dot) {
+      const dotIdx = dot.text.indexOf(".");
+      return {
+        from: dot.from + dotIdx + 1,
+        options: cols.map((c) => ({ label: c, type: "property" })),
+        validFor: /^\w*$/,
+      };
+    }
+
+    // load_array("…")
+    const la = ctx.matchBefore(/load_array\(\s*["'][^"']*$/);
+    if (la) {
+      const quoteIdx = Math.max(
+        la.text.lastIndexOf('"'),
+        la.text.lastIndexOf("'"),
+      );
+      return {
+        from: la.from + quoteIdx + 1,
+        options: arrayObs.map((c) => ({ label: c, type: "property" })),
+        validFor: /^[^"'\)]*$/,
+      };
+    }
+
+    // Bare identifier — propose locals + columns + array obs.
+    const word = ctx.matchBefore(/\w+/);
+    if (!word && !ctx.explicit) return null;
+    return {
+      from: word ? word.from : ctx.pos,
+      options: [
+        ...LOCALS,
+        ...cols.map((c) => ({ label: `df["${c}"]`, type: "property",
+                              detail: "df column" })),
+      ],
+      validFor: /^\w*$/,
+    };
+    // unused: acMod (kept for type-import side effect on the function param)
+    void acMod;
+  };
+}
 
 interface CodePlotError {
   message: string;
@@ -78,15 +172,24 @@ export function CodePlot({
   const [err, setErr] = useState<CodePlotError | null>(null);
   const [dirty, setDirty] = useState(false);
   const lastUrlRef = useRef<string | null>(null);
-  const pythonExt = useRef<unknown | null>(null);
-  const [extReady, setExtReady] = useState(false);
+  const [extensions, setExtensions] = useState<unknown[] | null>(null);
 
+  const schemaQ = useQuery({
+    queryKey: ["named-plots", uuid, "schema"] as const,
+    queryFn: () => api.codePlotSchema(uuid),
+  });
+  const schema = schemaQ.data ?? null;
+
+  // Re-build extensions whenever the schema changes so the completion
+  // source captures the latest column set.
   useEffect(() => {
-    python().then((p) => {
-      pythonExt.current = p;
-      setExtReady(true);
-    });
-  }, []);
+    loadExtensions(schema).then(setExtensions);
+  }, [schema]);
+  const extReady = extensions !== null;
+
+  // Stable list reference for CodeMirror (avoids re-mounting the editor
+  // when an unrelated state changes).
+  const extensionsArr = useMemo(() => extensions ?? [], [extensions]);
 
   useEffect(() => {
     return () => {
@@ -205,7 +308,7 @@ export function CodePlot({
               </div>
             }
           >
-            {extReady && pythonExt.current ? (
+            {extReady ? (
               <CodeMirror
                 value={source}
                 onChange={(v) => {
@@ -220,8 +323,12 @@ export function CodePlot({
                   bracketMatching: true,
                   closeBrackets: true,
                   indentOnInput: true,
+                  // CodeMirror's built-in autocompletion is replaced by our
+                  // schema-aware extension; disable the default trigger so
+                  // we don't double-fire.
+                  autocompletion: false,
                 }}
-                extensions={[pythonExt.current as never]}
+                extensions={extensionsArr as never[]}
                 theme="light"
                 style={{ fontSize: 13, height: "100%" }}
               />

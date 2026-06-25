@@ -474,6 +474,13 @@ export const api = {
   deleteNamedPlot: (uuid: string) =>
     jsonFetch<{ ok: boolean }>(`/api/named-plots/${uuid}`, { method: "DELETE" }),
 
+  codePlotSchema: (uuid: string) =>
+    jsonFetch<{
+      df_columns:        string[];
+      array_observables: string[];
+      n_runs:            number;
+    }>(`/api/named-plots/${uuid}/schema`),
+
   /** Preview render for a code_plot. Returns {blob, stdout} so the caller
    * can show both the PNG and any print() output. Throws a CodePlotError-
    * shaped object (now includes .stdout from the failing script) on 422.  */

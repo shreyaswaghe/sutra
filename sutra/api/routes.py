@@ -1471,6 +1471,28 @@ def _do_render(
     )
 
 
+@router.get("/named-plots/{uuid}/schema")
+def code_plot_schema(uuid: str):
+    """Names visible to a code_plot's script — used by the editor's
+    autocomplete. Returns: df column names (params + scalars + meta) AND
+    array-observable names load_array() can be called with."""
+    plot = _store.get_named_plot(uuid)
+    if plot is None:
+        raise HTTPException(404, "Named plot not found")
+    config = json.loads(plot.config_json) if plot.config_json else {}
+    sweep_uuids = config.get("sweep_uuids")
+    payload = _code_plot_payload(sweep_uuids=sweep_uuids)
+
+    df_cols: set[str] = set()
+    for rec in payload["df_records"]:
+        df_cols.update(rec.keys())
+    return {
+        "df_columns": sorted(df_cols),
+        "array_observables": sorted(payload["array_keys_by_obs"]),
+        "n_runs": len(payload["df_records"]),
+    }
+
+
 @router.get("/named-plots/{uuid}/render")
 def render_named_plot(uuid: str):
     """Render a code_plot to PNG, cached by (script × runs-in-scope)."""
