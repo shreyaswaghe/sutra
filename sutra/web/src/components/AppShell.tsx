@@ -208,9 +208,18 @@ function NavLink({ to, label, active }: { to: string; label: string; active: boo
 function Footer() {
   return (
     <footer className="border-t border-rule">
-      <div className="px-6 h-8 flex items-center justify-between mono text-[10.5px] text-ink-fade tracking-wide uppercase">
+      <div className="px-6 h-8 flex items-center gap-4 mono text-[10.5px] text-ink-fade tracking-wide uppercase">
         <span>SUTRA · research catalogue</span>
-        <span>v0.x</span>
+        <a
+          href="/docs/api/"
+          target="_blank"
+          rel="noreferrer"
+          className="hover:text-ink transition-colors"
+          title="Auto-generated Python SDK reference"
+        >
+          api docs ↗
+        </a>
+        <span className="ml-auto">v0.x</span>
       </div>
     </footer>
   );

@@ -16,6 +16,10 @@ from .routes import init_stores, router
 # Built React bundle (produced by `bun run build` in sutra/web/)
 _WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
 
+# pdoc-generated API reference. Regenerate with `uv run sutra docs` (or
+# pdoc directly). Served at /docs/api when the directory exists.
+_DOCS_API = Path(__file__).resolve().parents[2] / "docs" / "api"
+
 
 def create_app(catalogue_path: str | Path) -> FastAPI:
     root = Path(catalogue_path).resolve()
@@ -35,8 +39,17 @@ def create_app(catalogue_path: str | Path) -> FastAPI:
 
     app = FastAPI(title="Sutra", description="Research catalogue API")
     app.include_router(router, prefix="/api")
+    _mount_api_docs(app)
     _mount_react_bundle(app)
     return app
+
+
+def _mount_api_docs(app: FastAPI) -> None:
+    """Serve the pdoc-generated API reference under /docs/api when present.
+    Missing dir just means the docs haven't been built yet — no error."""
+    if not _DOCS_API.is_dir():
+        return
+    app.mount("/docs/api", StaticFiles(directory=_DOCS_API, html=True), name="api-docs")
 
 
 def _mount_react_bundle(app: FastAPI) -> None:

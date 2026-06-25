@@ -54,6 +54,35 @@ def serve(path: str, host: str, port: int, reload: bool) -> None:
     uvicorn.run(app, host=host, port=port, reload=reload)
 
 
+# ── docs ───────────────────────────────────────────────────────────────────
+
+@main.command("docs")
+def docs_cmd() -> None:
+    """(Re)generate the API reference docs under `docs/api/`.
+
+    Runs `pdoc sutra sutra.sdk` and writes the HTML. The `serve` command
+    auto-mounts the result at /docs/api when the directory exists.
+    """
+    import subprocess
+    from pathlib import Path as _P
+
+    repo_root = _P(__file__).resolve().parents[1]
+    out_dir = repo_root / "docs" / "api"
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    cmd = ["pdoc", "sutra", "sutra.sdk", "--output-directory", str(out_dir)]
+    try:
+        subprocess.run(cmd, check=True)
+    except FileNotFoundError:
+        click.echo(
+            "pdoc not found. Install the dev group:\n"
+            "    uv sync --group dev",
+            err=True,
+        )
+        sys.exit(1)
+    click.echo(f"API docs written to {out_dir}/")
+    click.echo("Browse at http://<sutra-server>/docs/api/ once `sutra serve` is running.")
+
+
 # ── ls ─────────────────────────────────────────────────────────────────────
 
 @main.command("ls")

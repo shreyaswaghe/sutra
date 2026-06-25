@@ -77,3 +77,6 @@ slurm-*.out
 *.png
 *.jpg
 *.jpeg
+
+# pdoc-generated API reference — regenerate via `uv run sutra docs`
+docs/api/
