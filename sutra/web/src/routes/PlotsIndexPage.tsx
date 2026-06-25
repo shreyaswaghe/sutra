@@ -28,6 +28,28 @@ export function PlotsIndexPage() {
     return map;
   }, [summary.data]);
 
+  async function onCreateCodePlot() {
+    if (creating) return;
+    setCreating(true);
+    try {
+      const config = {
+        plot_type:   "code_plot",
+        source:      "",      // CodePlot fills in the starter snippet
+        sweep_uuids: null,
+      };
+      const created = await api.createNamedPlot({
+        name: "Untitled code plot",
+        config,
+      });
+      qc.invalidateQueries({ queryKey: ["named-plots"] });
+      navigate({ to: "/plots/$plotId", params: { plotId: created.uuid } });
+    } catch (e) {
+      window.alert(`Could not create plot: ${e}`);
+    } finally {
+      setCreating(false);
+    }
+  }
+
   async function onCreate() {
     if (creating) return;
     const sweeps = summary.data?.sweeps ?? [];
@@ -100,7 +122,12 @@ export function PlotsIndexPage() {
 
   return (
     <div className="space-y-6">
-      <Masthead nPlots={plots.length} onCreate={onCreate} creating={creating} />
+      <Masthead
+        nPlots={plots.length}
+        onCreate={onCreate}
+        onCreateCodePlot={onCreateCodePlot}
+        creating={creating}
+      />
 
       {plots.length === 0 ? (
         <EmptyState onCreate={onCreate} creating={creating} />
@@ -120,10 +147,12 @@ export function PlotsIndexPage() {
 function Masthead({
   nPlots,
   onCreate,
+  onCreateCodePlot,
   creating,
 }: {
   nPlots: number;
   onCreate: () => void;
+  onCreateCodePlot: () => void;
   creating: boolean;
 }) {
   return (
@@ -141,19 +170,34 @@ function Masthead({
         <span className="uppercase tracking-wider mr-1.5">total</span>
         <span className="text-ink font-medium">{nPlots}</span>
       </span>
-      <button
-        onClick={onCreate}
-        disabled={creating}
-        className={cn(
-          "mono text-[11px] uppercase tracking-wider border h-7 px-2.5 inline-flex items-center leading-none transition-colors",
-          creating
-            ? "border-rule text-ink-fade cursor-wait"
-            : "border-rule text-ink-soft hover:text-ink hover:border-ink-soft",
-        )}
-        title="Create a new named plot"
-      >
-        {creating ? "creating…" : "+ new plot"}
-      </button>
+      <div className="inline-flex" role="group">
+        <button
+          onClick={onCreate}
+          disabled={creating}
+          className={cn(
+            "mono text-[11px] uppercase tracking-wider border h-7 px-2.5 inline-flex items-center leading-none transition-colors",
+            creating
+              ? "border-rule text-ink-fade cursor-wait"
+              : "border-rule text-ink-soft hover:text-ink hover:border-ink-soft",
+          )}
+          title="Create a new X/Y plot (auto)"
+        >
+          {creating ? "creating…" : "+ new plot"}
+        </button>
+        <button
+          onClick={onCreateCodePlot}
+          disabled={creating}
+          className={cn(
+            "mono text-[11px] uppercase tracking-wider border border-l-0 h-7 px-2.5 inline-flex items-center leading-none transition-colors",
+            creating
+              ? "border-rule text-ink-fade cursor-wait"
+              : "border-rule text-ink-soft hover:text-ink hover:border-ink-soft",
+          )}
+          title="Create a code plot — Python / matplotlib / seaborn"
+        >
+          + code plot
+        </button>
+      </div>
     </section>
   );
 }

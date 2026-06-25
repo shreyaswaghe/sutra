@@ -1409,20 +1409,20 @@ def _code_plot_payload(*, sweep_uuids: list[str] | None) -> dict:
     }
 
 
-@router.get("/named-plots/{uuid}/render")
-def render_named_plot(uuid: str):
-    """Render a code_plot to PNG, cached by (script × runs-in-scope)."""
+def _code_plot_log_path() -> "Path":
+    return (_root_path or Path(".")) / ".sutra" / "code_plots.log"
+
+
+def _do_render(
+    *, plot_uuid: str, source: str, sweep_uuids: list[str] | None,
+    figsize: tuple[float, float], dpi: int,
+):
+    """Shared render path: payload → cache → worker → audit log → Response.
+
+    Used by both the GET render endpoint and POST render-preview. Returns a
+    starlette Response with PNG body + ETag."""
+    import time as _t
     from fastapi.responses import Response
-    plot = _store.get_named_plot(uuid)
-    if plot is None:
-        raise HTTPException(404, "Named plot not found")
-    config = json.loads(plot.config_json) if plot.config_json else {}
-    if config.get("plot_type") != "code_plot":
-        raise HTTPException(400, "Plot is not a code_plot")
-    source      = config.get("source") or ""
-    sweep_uuids = config.get("sweep_uuids")
-    figsize     = tuple(config.get("figsize") or (6.0, 4.0))
-    dpi         = int(config.get("dpi") or 140)
 
     payload = _code_plot_payload(sweep_uuids=sweep_uuids)
     key = plot_exec.cache_key(
@@ -1434,6 +1434,8 @@ def render_named_plot(uuid: str):
         png, etag = cached
         return Response(png, media_type="image/png", headers={"ETag": etag})
 
+    t0 = _t.perf_counter()
+    err: str | None = None
     try:
         png = plot_exec.render_code_plot(
             script=source,
@@ -1443,49 +1445,56 @@ def render_named_plot(uuid: str):
             figsize=figsize, dpi=dpi,
         )
     except plot_exec.CodePlotError as e:
+        err = e.message
+        plot_exec.audit_log(
+            log_path=_code_plot_log_path(), plot_uuid=plot_uuid, script=source,
+            success=False, ms=(_t.perf_counter() - t0) * 1000, error=err,
+        )
         raise HTTPException(422, {"message": e.message,
                                   "traceback": e.traceback,
                                   "line_no":   e.line_no})
+    ms = (_t.perf_counter() - t0) * 1000
+    plot_exec.audit_log(
+        log_path=_code_plot_log_path(), plot_uuid=plot_uuid, script=source,
+        success=True, ms=ms,
+    )
     etag = f'W/"{key[:16]}"'
     plot_exec.cache_put(key, png, etag)
     return Response(png, media_type="image/png", headers={"ETag": etag})
+
+
+@router.get("/named-plots/{uuid}/render")
+def render_named_plot(uuid: str):
+    """Render a code_plot to PNG, cached by (script × runs-in-scope)."""
+    plot = _store.get_named_plot(uuid)
+    if plot is None:
+        raise HTTPException(404, "Named plot not found")
+    config = json.loads(plot.config_json) if plot.config_json else {}
+    if config.get("plot_type") != "code_plot":
+        raise HTTPException(400, "Plot is not a code_plot")
+    return _do_render(
+        plot_uuid=uuid,
+        source=config.get("source") or "",
+        sweep_uuids=config.get("sweep_uuids"),
+        figsize=tuple(config.get("figsize") or (6.0, 4.0)),
+        dpi=int(config.get("dpi") or 140),
+    )
 
 
 @router.post("/named-plots/{uuid}/render-preview")
 def render_named_plot_preview(uuid: str, req: RenderPreviewRequest):
     """Render an unsaved edit — same engine, same cache. Lets the editor
     show output before the user commits the new source."""
-    from fastapi.responses import Response
-    # We require the plot to exist (so we can tie the preview to a uuid for
-    # invalidation purposes), but the script + scope come from the request.
     plot = _store.get_named_plot(uuid)
     if plot is None:
         raise HTTPException(404, "Named plot not found")
-
-    payload = _code_plot_payload(sweep_uuids=req.sweep_uuids)
-    key = plot_exec.cache_key(
-        script=req.source, sweep_uuids=req.sweep_uuids,
-        status_signature=payload["status_signature"],
+    return _do_render(
+        plot_uuid=uuid,
+        source=req.source,
+        sweep_uuids=req.sweep_uuids,
+        figsize=tuple(req.figsize),
+        dpi=req.dpi,
     )
-    cached = plot_exec.cache_get(key)
-    if cached is not None:
-        png, etag = cached
-        return Response(png, media_type="image/png", headers={"ETag": etag})
-    try:
-        png = plot_exec.render_code_plot(
-            script=req.source,
-            df_records=payload["df_records"],
-            array_keys_by_obs=payload["array_keys_by_obs"],
-            array_store_path=str(_array_store.h5_path) if _array_store else "",
-            figsize=tuple(req.figsize), dpi=req.dpi,
-        )
-    except plot_exec.CodePlotError as e:
-        raise HTTPException(422, {"message": e.message,
-                                  "traceback": e.traceback,
-                                  "line_no":   e.line_no})
-    etag = f'W/"{key[:16]}"'
-    plot_exec.cache_put(key, png, etag)
-    return Response(png, media_type="image/png", headers={"ETag": etag})
 
 
 # ── SSE event stream ──────────────────────────────────────────────────────

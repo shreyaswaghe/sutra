@@ -11,6 +11,9 @@ import { SweepLink } from "@/components/ArtifactLink";
 const PlotCard = lazy(() =>
   import("@/components/PlotCard").then((m) => ({ default: m.PlotCard })),
 );
+const CodePlot = lazy(() =>
+  import("@/components/CodePlot").then((m) => ({ default: m.CodePlot })),
+);
 
 export function PlotDetailPage() {
   const { plotId } = useParams({ from: "/plots/$plotId" });
@@ -195,6 +198,18 @@ export function PlotDetailPage() {
             </span>
           )}
           <div className="ml-auto flex items-baseline gap-3.5">
+            {(data.config as { plot_type?: string }).plot_type ===
+              "code_plot" && (
+              <a
+                href={`/plots/${plotId}/edit`}
+                target="_blank"
+                rel="noreferrer"
+                className="mono text-[11px] uppercase tracking-wider text-ink-fade hover:text-accent transition-colors"
+                title="Open the code editor in a new tab with a wider layout"
+              >
+                ↗ pop out
+              </a>
+            )}
             {ghost ? (
               <button
                 onClick={clearGhost}
@@ -230,14 +245,30 @@ export function PlotDetailPage() {
           </div>
         }
       >
-        <PlotCard
-          config={cfg}
-          runs={data.runs}
-          cols={cols}
-          onChange={onChange}
-          onRemove={onDelete}
-          ghost={ghost}
-        />
+        {(data.config as { plot_type?: string }).plot_type === "code_plot" ? (
+          <CodePlot
+            uuid={plotId}
+            initialSource={(data.config as { source?: string }).source ?? ""}
+            sweepUuids={data.sweep_uuids ?? null}
+            onSave={async (source) => {
+              const nextConfig = {
+                ...(data.config as Record<string, unknown>),
+                source,
+              };
+              await api.updateNamedPlot(plotId, { config: nextConfig });
+              qc.invalidateQueries({ queryKey: ["named-plots", plotId] });
+            }}
+          />
+        ) : (
+          <PlotCard
+            config={cfg}
+            runs={data.runs}
+            cols={cols}
+            onChange={onChange}
+            onRemove={onDelete}
+            ghost={ghost}
+          />
+        )}
       </Suspense>
 
       <SourcesSection

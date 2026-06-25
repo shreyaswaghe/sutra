@@ -11,6 +11,7 @@ import { SweepDetailPage } from "@/routes/SweepDetailPage";
 import { RunDetailPage } from "@/routes/RunDetailPage";
 import { PlotsIndexPage } from "@/routes/PlotsIndexPage";
 import { PlotDetailPage } from "@/routes/PlotDetailPage";
+import { PlotEditPage } from "@/routes/PlotEditPage";
 import { ResourceDetailPage } from "@/routes/ResourceDetailPage";
 import { ResourcesIndexPage } from "@/routes/ResourcesIndexPage";
 
@@ -251,6 +252,12 @@ const plotDetailRoute = createRoute({
   },
 });
 
+const plotEditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/plots/$plotId/edit",
+  component: PlotEditPage,
+});
+
 export const routeTree = rootRoute.addChildren([
   homeRoute,
   sweepDetailRoute,
@@ -259,4 +266,5 @@ export const routeTree = rootRoute.addChildren([
   resourceDetailRoute,
   plotsIndexRoute,
   plotDetailRoute,
+  plotEditRoute,
 ]);

@@ -107,6 +107,46 @@ def shutdown() -> None:
     _shutdown_pool()
 
 
+# ── Audit log ────────────────────────────────────────────────────────────────
+
+def audit_log(
+    *,
+    log_path: Path,
+    plot_uuid: str,
+    script: str,
+    success: bool,
+    ms: float,
+    error: str | None = None,
+) -> None:
+    """Append a JSON line to the catalogue's code_plots.log.
+
+    By design, code_plot scripts run as the server's user — they can read
+    any file you can read and call any subprocess. This log lets you audit
+    what ran when something goes wrong. Not a security boundary; that
+    arrives in a later pass via PEP 578 audit hooks."""
+    import datetime
+    line = json.dumps({
+        "ts":         datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "plot_uuid":  plot_uuid,
+        "script_sha": hashlib.sha256(script.encode()).hexdigest()[:16],
+        "script_len": len(script),
+        "render_ms":  round(ms, 1),
+        "success":    success,
+        "error":      error,
+    }) + "\n"
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        # POSIX guarantees atomic appends for writes < PIPE_BUF (~4 KB). A
+        # single JSON line stays well under that, so concurrent renders
+        # don't need an explicit lock.
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(line)
+    except OSError:
+        # Audit log is best-effort. A failed log line must not break the
+        # render.
+        pass
+
+
 # ── Cache ─────────────────────────────────────────────────────────────────────
 
 _CACHE: "OrderedDict[str, tuple[bytes, str]]" = OrderedDict()

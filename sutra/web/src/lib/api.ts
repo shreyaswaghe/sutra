@@ -473,4 +473,32 @@ export const api = {
     jsonFetch<NamedPlot>(`/api/named-plots/${uuid}`, { method: "PATCH", body: JSON.stringify(patch) }),
   deleteNamedPlot: (uuid: string) =>
     jsonFetch<{ ok: boolean }>(`/api/named-plots/${uuid}`, { method: "DELETE" }),
+
+  /** Preview render for a code_plot. Returns a Response (the PNG body is
+   * served as-is); the caller turns it into a blob URL for the img tag.
+   * Throws a CodePlotError-shaped object on 422 so the UI can render the
+   * traceback inline. */
+  renderCodePlotPreview: async (
+    uuid: string,
+    body: {
+      source: string;
+      sweep_uuids?: string[] | null;
+      figsize?: [number, number];
+      dpi?: number;
+    },
+  ): Promise<Blob> => {
+    const r = await fetch(`/api/named-plots/${uuid}/render-preview`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (r.status === 422) {
+      const err = (await r.json()) as {
+        detail: { message: string; traceback: string; line_no: number | null };
+      };
+      throw err.detail;
+    }
+    if (!r.ok) throw new Error(`render failed: ${r.status} ${r.statusText}`);
+    return r.blob();
+  },
 };
