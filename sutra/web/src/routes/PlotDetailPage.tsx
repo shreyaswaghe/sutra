@@ -14,6 +14,9 @@ const PlotCard = lazy(() =>
 const CodePlot = lazy(() =>
   import("@/components/CodePlot").then((m) => ({ default: m.CodePlot })),
 );
+const ArrayOverlayPlot = lazy(() =>
+  import("@/components/ArrayOverlayPlot").then((m) => ({ default: m.ArrayOverlayPlot })),
+);
 
 export function PlotDetailPage() {
   const { plotId } = useParams({ from: "/plots/$plotId" });
@@ -259,6 +262,29 @@ export function PlotDetailPage() {
               qc.invalidateQueries({ queryKey: ["named-plots", plotId] });
             }}
           />
+        ) : (data.config as { plot_type?: string }).plot_type === "array_overlay" ? (
+          (() => {
+            // Resolve the array_overlay scope: it's saved with exactly one
+            // sweep + one observable name. Pick the first matching sweep
+            // from candidate_sweeps + synthesize a one-element observable
+            // list (ArrayOverlayPlot filters to array_1d itself).
+            const obsName = (data.config as { y?: string }).y ?? "";
+            const sweepUuid = data.sweep_uuids?.[0]
+              ?? data.candidate_sweeps[0]?.sweep.uuid;
+            if (!sweepUuid || !obsName) {
+              return (
+                <div className="border border-rule p-4 mono text-sm">
+                  Array overlay needs a scope sweep + observable name.
+                </div>
+              );
+            }
+            return (
+              <ArrayOverlayPlot
+                sweepUuid={sweepUuid}
+                observables={data.observables}
+              />
+            );
+          })()
         ) : (
           <PlotCard
             config={cfg}

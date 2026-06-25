@@ -480,6 +480,20 @@ export const api = {
   deleteNamedPlot: (uuid: string) =>
     jsonFetch<{ ok: boolean }>(`/api/named-plots/${uuid}`, { method: "DELETE" }),
 
+  /** Mention typeahead: returns up to `limit` artifacts whose label or uuid
+   * matches the query, ranked by exact-prefix → contains → uuid-prefix. */
+  mentions: (q: string, opts?: { kinds?: string[]; limit?: number }) => {
+    const params = new URLSearchParams({ q });
+    if (opts?.kinds?.length) params.set("kinds", opts.kinds.join(","));
+    if (opts?.limit)         params.set("limit", String(opts.limit));
+    return jsonFetch<{
+      kind:     "sweep" | "study" | "plot" | "observable" | "run" | "resource";
+      uuid:     string;
+      label:    string;
+      sublabel: string;
+    }[]>(`/api/mentions?${params.toString()}`);
+  },
+
   codePlotSchema: (uuid: string) =>
     jsonFetch<{
       df_columns:        string[];

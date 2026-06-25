@@ -1,9 +1,15 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
 import { streamChat, type UiAction } from "@/lib/chatStream";
 import { broadcastInvalidate } from "@/lib/broadcast";
+import { MentionPopup, type MentionCandidate } from "@/components/MentionPopup";
 import { cn } from "@/lib/utils";
+import "katex/dist/katex.min.css";
 
 /**
  * Side-drawer LLM chat panel.
@@ -53,6 +59,69 @@ export function ChatPanel({
   const [pending, setPending] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // ── @-mention popup ─────────────────────────────────────────────────────
+  // mentions: list of {label, uuid} that the user inserted via the popup.
+  // On send, we substitute each label occurrence with its uuid so the LLM
+  // gets the unambiguous identifier even though the user sees a name.
+  const [mentions, setMentions] = useState<{ label: string; uuid: string }[]>([]);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionAnchor, setMentionAnchor] = useState<{ x: number; y: number } | null>(null);
+  const mentionRangeRef = useRef<{ start: number; end: number } | null>(null);
+
+  /** Inspect the cursor: if the word it's in starts with '@', show popup. */
+  const updateMentionState = useCallback(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    const pos = ta.selectionStart ?? 0;
+    const value = ta.value;
+    // Walk back from cursor to find the start of the current @-token.
+    let i = pos;
+    while (i > 0 && !/\s/.test(value[i - 1])) i--;
+    if (value[i] !== "@") {
+      setMentionQuery(null);
+      setMentionAnchor(null);
+      mentionRangeRef.current = null;
+      return;
+    }
+    const query = value.slice(i + 1, pos);
+    if (query.includes(" ")) {                  // multi-word, not a mention
+      setMentionQuery(null);
+      setMentionAnchor(null);
+      return;
+    }
+    mentionRangeRef.current = { start: i, end: pos };
+    setMentionQuery(query);
+    const rect = ta.getBoundingClientRect();
+    // Cheap anchor — anchor above the textarea, not the exact cursor. Good
+    // enough for the side-drawer's narrow textarea.
+    setMentionAnchor({ x: rect.left, y: rect.top });
+  }, []);
+
+  const onSelectMention = useCallback((c: MentionCandidate) => {
+    const ta = textareaRef.current;
+    const range = mentionRangeRef.current;
+    if (!ta || !range) return;
+    // Replace `@<query>` with `@<label> ` (trailing space ends the token).
+    const before = ta.value.slice(0, range.start);
+    const after  = ta.value.slice(range.end);
+    const insert = `@${c.label} `;
+    const next = before + insert + after;
+    setInput(next);
+    setMentions((prev) =>
+      prev.some((m) => m.label === c.label) ? prev : [...prev, { label: c.label, uuid: c.uuid }]
+    );
+    setMentionQuery(null);
+    setMentionAnchor(null);
+    mentionRangeRef.current = null;
+    // Restore the cursor after the inserted token.
+    requestAnimationFrame(() => {
+      ta.focus();
+      const newPos = range.start + insert.length;
+      ta.setSelectionRange(newPos, newPos);
+    });
+  }, []);
 
   // Keep the transcript pinned to the bottom while streaming.
   useEffect(() => {
@@ -120,18 +189,34 @@ export function ChatPanel({
   const send = useCallback(async () => {
     const text = input.trim();
     if (!text || pending) return;
-    const userMsg: Msg = { role: "user", content: text };
+
+    // Substitute `@<label>` tokens with the matching uuid so the LLM gets
+    // the unambiguous identifier. Only first occurrence per inserted
+    // mention is rewritten; if the user typed the same name themselves
+    // without using the popup, leave it for server-side resolution.
+    let wireText = text;
+    for (const m of mentions) {
+      const token = `@${m.label}`;
+      const idx = wireText.indexOf(token);
+      if (idx >= 0) {
+        wireText = wireText.slice(0, idx) + m.uuid + wireText.slice(idx + token.length);
+      }
+    }
+
+    const userMsg: Msg = { role: "user", content: text };  // display the names
     const assistantMsg: Msg = { role: "assistant", content: "", effects: [] };
 
     setMsgs((prev) => [...prev, userMsg, assistantMsg]);
     setInput("");
+    setMentions([]);
     setPending(true);
     abortRef.current = new AbortController();
 
-    // Build the message history the API expects (only role+content).
-    const history = [...msgs, userMsg].map((m) => ({
+    // History the API sees: most recent turn has UUIDs substituted in.
+    const historyDisplay = [...msgs, userMsg];
+    const history = historyDisplay.map((m, i) => ({
       role: m.role,
-      content: m.content,
+      content: i === historyDisplay.length - 1 ? wireText : m.content,
     }));
 
     try {
@@ -322,18 +407,40 @@ export function ChatPanel({
       <footer className="border-t border-rule p-3">
         <div className="flex items-end gap-2">
           <textarea
+            ref={textareaRef}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => {
+              setInput(e.target.value);
+              // Defer until React commits the new value to the DOM, then
+              // re-inspect the cursor position.
+              requestAnimationFrame(updateMentionState);
+            }}
+            onClick={updateMentionState}
+            onKeyUp={updateMentionState}
             onKeyDown={(e) => {
+              // Let the popup handle Enter/Tab/Arrows when it's open.
+              if (mentionAnchor &&
+                  ["Enter", "Tab", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) {
+                return;
+              }
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 send();
               }
             }}
-            placeholder="Ask the assistant…"
+            placeholder="Ask the assistant… (use @ to reference a sweep / run / plot)"
             rows={2}
             disabled={pending}
             className="flex-1 mono text-[12px] bg-paper border border-rule px-2 py-1.5 outline-none focus:border-accent resize-none text-ink placeholder:text-ink-fade leading-tight"
+          />
+          <MentionPopup
+            query={mentionQuery ?? ""}
+            anchor={mentionQuery !== null ? mentionAnchor : null}
+            onSelect={onSelectMention}
+            onClose={() => {
+              setMentionQuery(null);
+              setMentionAnchor(null);
+            }}
           />
           {pending ? (
             <button
@@ -377,10 +484,42 @@ function MessageView({
       <div className="mono text-[9.5px] uppercase tracking-wider text-ink-fade mb-1">
         {msg.role === "user" ? "you" : "assistant"}
       </div>
-      {msg.content && (
-        <div className="text-[13px] text-ink whitespace-pre-wrap leading-snug">
-          {msg.content}
+      {msg.content && msg.role === "assistant" && inlinePlotThumbs(msg.content).length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {inlinePlotThumbs(msg.content)}
         </div>
+      )}
+      {msg.content && (
+        msg.role === "assistant" ? (
+          <div className="text-[13px] text-ink leading-snug chat-md">
+            <Markdown
+              remarkPlugins={[remarkGfm, remarkMath]}
+              rehypePlugins={[rehypeKatex]}
+              components={{
+                // Render UUIDs inline as plot/run/etc thumbnails when we
+                // recognise the prefix. Bare text otherwise.
+                p: ({ children }) => (
+                  <p className="mb-2 last:mb-0">
+                    {renderInlineRefs(children)}
+                  </p>
+                ),
+                li: ({ children }) => (
+                  <li>{renderInlineRefs(children)}</li>
+                ),
+                code: ({ inline, children, ...props }: { inline?: boolean; children?: React.ReactNode }) =>
+                  inline
+                    ? <code className="mono text-[11.5px] bg-paper-2 px-1 py-0.5">{children}</code>
+                    : <code {...props} className="block mono text-[11px] bg-paper-2 p-2 my-2 overflow-x-auto">{children}</code>,
+              }}
+            >
+              {msg.content}
+            </Markdown>
+          </div>
+        ) : (
+          <div className="text-[13px] text-ink whitespace-pre-wrap leading-snug">
+            {msg.content}
+          </div>
+        )
       )}
       {msg.effects && msg.effects.length > 0 && (
         <div className="mt-2 space-y-1.5">
@@ -465,6 +604,99 @@ function ToolEffectCard({
       )}
     </div>
   );
+}
+
+// ─── Inline reference enrichment ────────────────────────────────────────────
+// When the assistant's text contains a uuid like 'nplot-abc…' or 'run-xyz…',
+// turn it into a link to the artifact + (for plots) render a small thumbnail
+// inline below the message. Recognised prefixes mirror the catalogue model.
+
+const UUID_RE = /\b(nplot-|sweep-|run-|resource-|study-|obs-|obsval-)[0-9a-f]{8}(?:-[0-9a-f]{4,12})*\b/g;
+
+function prefixToKind(p: string): "plot" | "sweep" | "run" | "resource" | "study" | "obs" | null {
+  if (p === "nplot-") return "plot";
+  if (p === "sweep-") return "sweep";
+  if (p === "run-") return "run";
+  if (p === "resource-") return "resource";
+  if (p === "study-") return "study";
+  if (p === "obs-") return "obs";
+  if (p === "obsval-") return "obs";
+  return null;
+}
+
+function uuidLinkFor(kind: string, uuid: string): string {
+  switch (kind) {
+    case "plot":     return `/plots/${uuid}`;
+    case "sweep":    return `/sweeps/${uuid}`;
+    case "run":      return `/runs/${uuid}`;
+    case "resource": return `/resources/${uuid}`;
+    default:         return "";
+  }
+}
+
+/** Walk the rendered children and split runs of text on UUID matches. */
+function renderInlineRefs(children: React.ReactNode): React.ReactNode {
+  return React.Children.map(children, (child) => {
+    if (typeof child !== "string") return child;
+    if (!UUID_RE.test(child)) return child;
+    UUID_RE.lastIndex = 0;
+    const parts: React.ReactNode[] = [];
+    let last = 0;
+    let m: RegExpExecArray | null;
+    while ((m = UUID_RE.exec(child)) !== null) {
+      if (m.index > last) parts.push(child.slice(last, m.index));
+      const uuid = m[0];
+      const kind = prefixToKind(m[1])!;
+      const href = uuidLinkFor(kind, uuid);
+      if (href) {
+        parts.push(
+          <a
+            key={`${uuid}-${m.index}`}
+            href={href}
+            className="mono text-accent underline decoration-dotted"
+            title={uuid}
+          >
+            {uuid.slice(0, 16)}…
+          </a>,
+        );
+      } else {
+        parts.push(<code key={`${uuid}-${m.index}`} className="mono text-[11.5px]">{uuid}</code>);
+      }
+      last = m.index + m[0].length;
+    }
+    if (last < child.length) parts.push(child.slice(last));
+    return <>{parts}</>;
+  });
+}
+
+function PlotThumb({ uuid }: { uuid: string }) {
+  // Hits /render for code_plots; for JSON-config plots the URL 404s and the
+  // <img> falls back to nothing. Cheap, no extra fetch logic.
+  return (
+    <a href={`/plots/${uuid}`} className="block w-fit my-2" title={uuid}>
+      <img
+        src={`/api/named-plots/${uuid}/render`}
+        alt=""
+        loading="lazy"
+        className="max-w-[280px] max-h-[180px] border border-rule hover:border-accent transition-colors"
+      />
+    </a>
+  );
+}
+
+function inlinePlotThumbs(content: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  const seen = new Set<string>();
+  let m: RegExpExecArray | null;
+  UUID_RE.lastIndex = 0;
+  while ((m = UUID_RE.exec(content)) !== null) {
+    if (m[1] !== "nplot-") continue;
+    const uuid = m[0];
+    if (seen.has(uuid)) continue;
+    seen.add(uuid);
+    out.push(<PlotThumb key={uuid} uuid={uuid} />);
+  }
+  return out;
 }
 
 function routeContext(path: string): { sweepUuid?: string; runUuid?: string } {

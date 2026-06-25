@@ -1,5 +1,5 @@
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
 
 /** Shared hook: read+write the array-overlay slice of the sweep URL.
  *  Per-obs color and log are keyed by observable name. */
@@ -24,7 +24,7 @@ import Plotly from "plotly.js-cartesian-dist-min";
 import createPlotComponent from "react-plotly.js/factory";
 import { useTheme } from "@/lib/theme";
 import { useSweepArrays } from "@/lib/queries";
-import type { Observable, SweepArrayBatch } from "@/lib/api";
+import { api, type Observable, type SweepArrayBatch } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const Plot = createPlotComponent(Plotly);
@@ -139,10 +139,16 @@ function Body({
       </div>
     );
   }
-  return <OverlayChart batch={data} />;
+  return <OverlayChart batch={data} sweepUuid={sweepUuid} />;
 }
 
-function OverlayChart({ batch }: { batch: SweepArrayBatch }) {
+function OverlayChart({
+  batch,
+  sweepUuid,
+}: {
+  batch: SweepArrayBatch;
+  sweepUuid: string;
+}) {
   const colors = useThemeColors();
   const navigate = useNavigate();
   const { search, set } = useArrayUrl();
@@ -359,8 +365,14 @@ function OverlayChart({ batch }: { batch: SweepArrayBatch }) {
           }}
         />
       </div>
-      <footer className="px-3 py-1.5 border-t border-rule mono text-[10.5px] text-ink-fade tabular">
-        click any curve to open the run · <Link to="/plots" className="hover:text-accent underline decoration-dotted">named plots ↗</Link>
+      <footer className="px-3 py-1.5 border-t border-rule mono text-[10.5px] text-ink-fade tabular flex items-center gap-3">
+        <span>click any curve to open the run</span>
+        <SaveAsNamedPlot
+          obsName={obsName}
+          sweepUuid={sweepUuid}
+          colorBy={colorBy}
+          yLog={yLog}
+        />
       </footer>
     </div>
   );
@@ -391,4 +403,65 @@ function useThemeColors(): ThemeColors {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [theme]);
+}
+
+// ─── "Save as named plot" promotion ─────────────────────────────────────────
+//
+// Takes the array-overlay's live state (observable name, color-by parameter,
+// y-log toggle, scope sweep) and creates a NamedPlot with plot_type =
+// "array_overlay". PlotDetailPage dispatches on this type to render the
+// same overlay component on a dedicated, shareable page.
+
+function SaveAsNamedPlot({
+  obsName,
+  sweepUuid,
+  colorBy,
+  yLog,
+}: {
+  obsName: string;
+  sweepUuid: string;
+  colorBy: string | null;
+  yLog: boolean;
+}) {
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+
+  const onSave = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const config = {
+        plot_type:   "array_overlay",
+        y:           obsName,
+        color:       colorBy,
+        yLog,
+        sweep_uuids: [sweepUuid],
+        height:      "L",
+      };
+      const created = await api.createNamedPlot({
+        name:   obsName,
+        config: config as Record<string, unknown>,
+      });
+      navigate({
+        to: "/plots/$plotId",
+        params: { plotId: created.uuid },
+      });
+    } catch (e) {
+      window.alert(`Could not promote: ${e}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={onSave}
+      disabled={busy}
+      className="ml-auto mono text-[10.5px] uppercase tracking-wider text-ink-fade hover:text-accent disabled:opacity-50 disabled:cursor-wait transition-colors"
+      title="Create a NamedPlot from this overlay so you can pin it, share its URL, and edit it later"
+    >
+      {busy ? "saving…" : "save as named plot ↗"}
+    </button>
+  );
 }
