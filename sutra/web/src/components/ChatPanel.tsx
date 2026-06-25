@@ -1,4 +1,4 @@
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
@@ -54,7 +54,32 @@ export function ChatPanel({
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const ctx = routeContext(pathname);
 
-  const [msgs, setMsgs] = useState<Msg[]>([]);
+  // Live transient chat persists in localStorage so reloads / hard navs /
+  // new tabs don't lose the conversation. BroadcastChannel keeps multiple
+  // tabs in sync — pull updates from the same key whenever another tab
+  // writes. Named/bookmarked sessions (DB-backed) are a separate surface.
+  const [msgs, setMsgs] = useState<Msg[]>(() => loadStoredMsgs());
+  useEffect(() => {
+    saveStoredMsgs(msgs);
+    chatChannel()?.postMessage({ type: "chat:update", msgs });
+  }, [msgs]);
+  useEffect(() => {
+    const ch = chatChannel();
+    if (!ch) return;
+    const onMsg = (e: MessageEvent<{ type: string; msgs: Msg[] }>) => {
+      if (e.data?.type !== "chat:update") return;
+      // Light dedup: only adopt if the incoming list differs structurally.
+      setMsgs((prev) =>
+        prev.length === e.data.msgs.length &&
+        prev.every((m, i) => m.content === e.data.msgs[i]?.content)
+          ? prev
+          : e.data.msgs,
+      );
+    };
+    ch.addEventListener("message", onMsg);
+    return () => ch.removeEventListener("message", onMsg);
+  }, []);
+
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -527,13 +552,14 @@ function MessageView({
                     const href = kind ? uuidLinkFor(kind, text) : "";
                     if (href) {
                       return (
-                        <a
-                          href={href}
+                        <Link
+                          to={href as never}
                           title={text}
+                          resetScroll={false}
                           className="mono text-[11.5px] bg-paper-2 px-1 py-0.5 text-accent underline decoration-dotted"
                         >
                           {text.slice(0, 16)}…
-                        </a>
+                        </Link>
                       );
                     }
                   }
@@ -614,13 +640,14 @@ function ToolEffectCard({
         {label ?? (effect.result ? "" : "…")}
       </span>
       {href && (
-        <a
-          href={href}
+        <Link
+          to={href as never}
+          resetScroll={false}
           className="text-accent hover:text-ink whitespace-nowrap"
           title="Open the affected artifact"
         >
           open ↗
-        </a>
+        </Link>
       )}
       {undoable && (
         <button
@@ -684,14 +711,15 @@ function renderInlineRefs(children: React.ReactNode): React.ReactNode {
       const href = uuidLinkFor(kind, uuid);
       if (href) {
         parts.push(
-          <a
+          <Link
             key={`${uuid}-${m.index}`}
-            href={href}
+            to={href as never}
+            resetScroll={false}
             className="mono text-accent underline decoration-dotted"
             title={uuid}
           >
             {uuid.slice(0, 16)}…
-          </a>,
+          </Link>,
         );
       } else {
         parts.push(<code key={`${uuid}-${m.index}`} className="mono text-[11.5px]">{uuid}</code>);
@@ -707,14 +735,20 @@ function PlotThumb({ uuid }: { uuid: string }) {
   // Hits /render for code_plots; for JSON-config plots the URL 404s and the
   // <img> falls back to nothing. Cheap, no extra fetch logic.
   return (
-    <a href={`/plots/${uuid}`} className="block w-fit my-2" title={uuid}>
+    <Link
+      to="/plots/$plotId"
+      params={{ plotId: uuid }}
+      resetScroll={false}
+      className="block w-fit my-2"
+      title={uuid}
+    >
       <img
         src={`/api/named-plots/${uuid}/render`}
         alt=""
         loading="lazy"
         className="max-w-[280px] max-h-[180px] border border-rule hover:border-accent transition-colors"
       />
-    </a>
+    </Link>
   );
 }
 
@@ -731,6 +765,38 @@ function inlinePlotThumbs(content: string): React.ReactNode[] {
     out.push(<PlotThumb key={uuid} uuid={uuid} />);
   }
   return out;
+}
+
+// ─── Chat persistence ───────────────────────────────────────────────────────
+// localStorage backs the live transient chat. One key for the current
+// conversation — DB-backed bookmarked sessions are a separate feature.
+
+const CHAT_STORE_KEY = "sutra:chat:current";
+
+function loadStoredMsgs(): Msg[] {
+  try {
+    const raw = localStorage.getItem(CHAT_STORE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredMsgs(msgs: Msg[]): void {
+  try {
+    localStorage.setItem(CHAT_STORE_KEY, JSON.stringify(msgs));
+  } catch {
+    // QuotaExceededError, etc. — best-effort.
+  }
+}
+
+let _chatChannel: BroadcastChannel | null = null;
+function chatChannel(): BroadcastChannel | null {
+  if (typeof BroadcastChannel === "undefined") return null;
+  if (_chatChannel === null) _chatChannel = new BroadcastChannel("sutra:chat");
+  return _chatChannel;
 }
 
 function routeContext(path: string): { sweepUuid?: string; runUuid?: string } {

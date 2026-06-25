@@ -346,6 +346,50 @@ TOOL_SCHEMAS = [
             },
         },
     },
+    # ── Inspection ──────────────────────────────────────────────────────────
+    {
+        "type": "function",
+        "function": {
+            "name": "read_resource",
+            "description": (
+                "Read up to ``max_bytes`` bytes from a resource. Text bytes "
+                "are utf-8 decoded; binary is summarised as a head + hex "
+                "dump. Use for `show me the first few lines of the network "
+                "graphml` or `what's the schema of the trajectory.h5`."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "resource_uuid": {"type": "string"},
+                    "max_bytes":     {"type": "integer",
+                                      "description": "Default 8192."},
+                },
+                "required": ["resource_uuid"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_text",
+            "description": (
+                "Case-insensitive substring search across run notes, sweep "
+                "descriptions/names, named-plot names, and study "
+                "descriptions/names. Returns up to ``limit`` hits with "
+                "kind/uuid/label/snippet. Use when the user asks 'where did "
+                "I write about X' or 'find any runs mentioning the OOM bug'."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query":  {"type": "string"},
+                    "limit":  {"type": "integer", "description": "Default 20."},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+
     # ── Action tools (write side-effects + ui hints) ────────────────────────
     {
         "type": "function",
@@ -442,6 +486,147 @@ TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {"filter": {"type": "string"}},
                 "required": ["filter"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "bookmark_run",
+            "description": (
+                "Toggle a run's bookmark star — call twice to flip back. "
+                "Use 'star/pin this run' or 'bookmark every failed run'."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"run_uuid": {"type": "string"}},
+                "required": ["run_uuid"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_run_note",
+            "description": (
+                "Set or append the user-facing note on a run. ``append=True`` "
+                "concatenates with a newline; default replaces."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_uuid": {"type": "string"},
+                    "text":     {"type": "string"},
+                    "append":   {"type": "boolean",
+                                 "description": "Default false (replace)."},
+                },
+                "required": ["run_uuid", "text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mark_stale",
+            "description": (
+                "Flag an artifact (run / observable_value / named_plot / "
+                "resource) as stale and propagate to every descendant. Use "
+                "'mark these runs as needing re-execution' or 'this "
+                "resource was replaced — invalidate everything that used it'."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"uuid": {"type": "string"}},
+                "required": ["uuid"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_code_plot",
+            "description": (
+                "Render a one-off matplotlib script against the current "
+                "catalogue scope and return the PNG inline. Does NOT create "
+                "a named plot — use create_plot(plot_type='code_plot', ...) "
+                "if the user wants it saved. Same `df`/`load_array`/`fig`/"
+                "`ax`/`plt`/`sns`/`np`/`pd` locals as a saved code plot."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "source":      {"type": "string"},
+                    "sweep_uuids": {"type": "array", "items": {"type": "string"},
+                                    "description":
+                                    "Optional scope. Null/missing = all sweeps."},
+                },
+                "required": ["source"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "attach_to_run",
+            "description": (
+                "Attach a file as a resource on a run. file_path must be "
+                "inside the catalogue root or its `.sutra/tmp/` sandbox "
+                "(reject everything else — no /etc/passwd)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_uuid":      {"type": "string"},
+                    "file_path":     {"type": "string"},
+                    "name":          {"type": "string"},
+                    "resource_type": {"type": "string",
+                                      "description": "Default 'custom'."},
+                },
+                "required": ["run_uuid", "file_path", "name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_observable_to_sweep",
+            "description": (
+                "Declare a new sweep-local observable. dtype is one of "
+                "'scalar' / 'array_1d' / 'array_2d' / 'array_3d' / 'image'. "
+                "After this, record_value can write per-run values."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sweep_uuid":  {"type": "string"},
+                    "name":        {"type": "string"},
+                    "dtype":       {"type": "string"},
+                    "unit":        {"type": "string"},
+                    "stage":       {"type": "string",
+                                    "description": "Default 'result'."},
+                    "description": {"type": "string"},
+                },
+                "required": ["sweep_uuid", "name", "dtype"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "record_value",
+            "description": (
+                "Write a scalar value to an observable on a run. For now "
+                "only scalars — use create_plot(plot_type='code_plot', ...) "
+                "for anything that needs an array or image."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_uuid":        {"type": "string"},
+                    "observable_name": {"type": "string"},
+                    "value":           {"type": "number"},
+                },
+                "required": ["run_uuid", "observable_name", "value"],
             },
         },
     },
@@ -1194,4 +1379,298 @@ class ToolHandler:
             + ("…" if len(run_uuids) > 5 else "")
             + ".",
             action,
+        )
+
+    # ── read_resource ──────────────────────────────────────────────────────
+
+    def _tool_read_resource(
+        self, resource_uuid: str, max_bytes: int = 8192,
+    ) -> str:
+        from ..core.resource_store import ResourceStore
+        res = self._store.get_resource_by_uuid(resource_uuid)
+        if res is None:
+            return f"Resource {resource_uuid!r} not found."
+        # Resolve the on-disk path — store-backed vs register-by-reference.
+        if res.stored:
+            store = ResourceStore(self._resource_root)
+            path = store.get_path(res.file_hash)
+        else:
+            path = Path(res.abs_path) if res.abs_path else None
+        if path is None or not path.exists():
+            return f"Resource {resource_uuid} has no readable file on disk."
+
+        size = path.stat().st_size
+        with open(path, "rb") as f:
+            raw = f.read(max_bytes)
+        truncated = size > len(raw)
+        header = (
+            f"# {res.name} ({res.resource_type}, {size:,}B"
+            + (", truncated" if truncated else "")
+            + ")\n"
+        )
+        try:
+            text = raw.decode("utf-8")
+            return header + text
+        except UnicodeDecodeError:
+            # Binary preview: hex dump of the head + ASCII gutter.
+            preview = " ".join(f"{b:02x}" for b in raw[:128])
+            return (
+                f"{header}# binary; mime={res.mime_type or 'unknown'}\n"
+                f"first {min(len(raw), 128)} bytes (hex):\n{preview}"
+            )
+
+    # ── search_text ────────────────────────────────────────────────────────
+
+    def _tool_search_text(self, query: str, limit: int = 20) -> str:
+        from sqlmodel import select
+        from ..core.models import Run, Sweep, NamedPlot, Study
+        q = query.strip().lower()
+        if not q:
+            return "search_text: query is empty."
+        hits: list[str] = []
+
+        def snippet(text: str, needle: str, span: int = 60) -> str:
+            i = text.lower().find(needle)
+            if i < 0:
+                return text[:span]
+            start = max(0, i - span // 2)
+            end = min(len(text), i + len(needle) + span // 2)
+            return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+
+        with self._store.session() as s:
+            for sw in s.exec(select(Sweep).where(Sweep.catalogue_id == self._catalogue_id)).all():
+                hay = " ".join([sw.name or "", sw.description or ""]).lower()
+                if q in hay:
+                    hits.append(
+                        f"sweep   {sw.uuid}  {sw.name!r}  — {snippet(sw.description or sw.name, q)}"
+                    )
+                if len(hits) >= limit: break
+            if len(hits) < limit:
+                for r in s.exec(
+                    select(Run).join(Sweep, Run.sweep_id == Sweep.id)
+                    .where(Sweep.catalogue_id == self._catalogue_id)
+                ).all():
+                    if r.notes and q in r.notes.lower():
+                        hits.append(f"run     {r.uuid}  — note: {snippet(r.notes, q)}")
+                    if len(hits) >= limit: break
+            if len(hits) < limit:
+                for p in s.exec(select(NamedPlot).where(NamedPlot.catalogue_id == self._catalogue_id)).all():
+                    if q in (p.name or "").lower():
+                        hits.append(f"plot    {p.uuid}  {p.name!r}")
+                    if len(hits) >= limit: break
+            if len(hits) < limit:
+                for st in s.exec(select(Study).where(Study.catalogue_id == self._catalogue_id)).all():
+                    hay = " ".join([st.name or "", st.description or ""]).lower()
+                    if q in hay:
+                        hits.append(
+                            f"study   {st.uuid}  {st.name!r}  — {snippet(st.description or st.name, q)}"
+                        )
+                    if len(hits) >= limit: break
+        if not hits:
+            return f"No hits for {query!r}."
+        return f"{len(hits)} hit(s):\n" + "\n".join(hits)
+
+    # ── bookmark_run ───────────────────────────────────────────────────────
+
+    def _tool_bookmark_run(self, run_uuid: str) -> tuple[str, dict]:
+        run = self._resolve_run(run_uuid)
+        now_bookmarked = self._store.toggle_run_bookmark(run.id)
+        verb = "Pinned" if now_bookmarked else "Un-pinned"
+        return (
+            f"{verb} run {run.uuid}.",
+            {
+                "kind": "invalidate",
+                "query_keys": [["run", run.uuid, "detail"],
+                               ["sweep", run.sweep_id, "detail"]],
+                "label": f"{verb} run",
+                "undo": {"tool": "bookmark_run", "args": {"run_uuid": run.uuid}},
+            },
+        )
+
+    # ── add_run_note ───────────────────────────────────────────────────────
+
+    def _tool_add_run_note(
+        self, run_uuid: str, text: str, append: bool = False,
+    ) -> tuple[str, dict]:
+        run = self._resolve_run(run_uuid)
+        prior = run.notes or ""
+        new_notes = (prior + "\n" + text).strip() if append and prior else text
+        self._store.update_run_notes(run.id, new_notes)
+        verb = "Appended to" if append and prior else "Set"
+        return (
+            f"{verb} note on {run.uuid}.",
+            {
+                "kind": "invalidate",
+                "query_keys": [["run", run.uuid, "detail"]],
+                "label": f"{verb.lower()} note",
+                "undo": {"tool": "add_run_note",
+                         "args": {"run_uuid": run.uuid, "text": prior,
+                                  "append": False}},
+            },
+        )
+
+    # ── mark_stale ─────────────────────────────────────────────────────────
+
+    def _tool_mark_stale(self, uuid: str) -> tuple[str, dict]:
+        from ..core.models import ArtifactKind
+        # Route to the right artifact by uuid prefix.
+        prefix_map: dict[str, ArtifactKind] = {
+            "run-": ArtifactKind.run,
+            "obsval-": ArtifactKind.observable_value,
+            "nplot-": ArtifactKind.named_plot,
+            "resource-": ArtifactKind.resource,
+        }
+        kind = next((k for p, k in prefix_map.items() if uuid.startswith(p)), None)
+        if kind is None:
+            return (f"mark_stale: uuid prefix not recognised ({uuid!r}). "
+                    "Supports run- / obsval- / nplot- / resource-.", {
+                        "kind": "toast", "level": "warn",
+                        "message": "unrecognised prefix",
+                    })
+        artifact_id, _ = self._resolve_artifact(uuid)
+        n = self._store.propagate_staleness(kind, artifact_id)
+        return (
+            f"Marked {uuid} and {n} descendant artifact(s) stale.",
+            {
+                "kind": "invalidate",
+                "query_keys": [["catalogue", "summary"]],
+                "label": f"Marked stale (+{n} downstream)",
+                # No undo — propagation is one-way; the user can call
+                # cat.clear_staleness(...) via the SDK if they need to revert.
+            },
+        )
+
+    # ── run_code_plot ──────────────────────────────────────────────────────
+
+    def _tool_run_code_plot(
+        self, source: str, sweep_uuids: list[str] | None = None,
+    ) -> tuple[str, dict]:
+        """One-off matplotlib render. Returns the PNG as a base64 data URL in
+        the text payload so the chat panel can show it inline; emits a
+        toast ui_action with the same payload so the frontend can also
+        attach it as a thumbnail card."""
+        import base64
+        from ..api.plot_exec import (
+            render_code_plot, CodePlotError,
+        )
+        # Build the df + array map the same way the saved-plot path does.
+        from ..api.routes import _code_plot_payload
+        payload = _code_plot_payload(sweep_uuids=sweep_uuids)
+        try:
+            png, stdout = render_code_plot(
+                script=source,
+                df_records=payload["df_records"],
+                array_keys_by_obs=payload["array_keys_by_obs"],
+                array_store_path=str(
+                    (self._resource_root.parent / "arrays.h5").resolve()
+                ),
+                figsize=(6.0, 4.0), dpi=140,
+            )
+        except CodePlotError as e:
+            return (f"code_plot failed: {e.message}\n\n{e.traceback[:600]}",
+                    {"kind": "toast", "level": "warn",
+                     "message": f"render failed: {e.message}"})
+
+        # Hand the PNG to the chat panel via the ui_action; keep the
+        # tool_result text short — base64 is heavy.
+        data_url = "data:image/png;base64," + base64.b64encode(png).decode()
+        out_text = (
+            f"Rendered transient code_plot ({len(png):,}B). "
+            + (f"stdout:\n{stdout}" if stdout else "no stdout.")
+        )
+        return out_text, {
+            "kind": "transient_plot",
+            "image": data_url,
+            "label": "Transient code plot",
+        }
+
+    # ── attach_to_run ──────────────────────────────────────────────────────
+
+    def _tool_attach_to_run(
+        self, run_uuid: str, file_path: str, name: str,
+        resource_type: str = "custom",
+    ) -> tuple[str, dict]:
+        """Attach a file to a run. The path must live inside the catalogue
+        root or its .sutra/tmp/ sandbox; everything else is rejected so a
+        confused LLM can't snatch /etc/passwd."""
+        run = self._resolve_run(run_uuid)
+        cat_root = self._resource_root.parent.parent.resolve()
+        try:
+            target = Path(file_path).resolve()
+            target.relative_to(cat_root)        # raises ValueError if outside
+        except ValueError:
+            return (f"attach_to_run rejected: {file_path!r} is outside the "
+                    f"catalogue sandbox ({cat_root}).", {
+                        "kind": "toast", "level": "warn",
+                        "message": "sandbox violation",
+                    })
+        if not target.exists() or not target.is_file():
+            return (f"attach_to_run: {file_path!r} is not a regular file.", {
+                "kind": "toast", "level": "warn",
+                "message": "file missing",
+            })
+        from ..sdk import Run
+        with Run.resume(cat_root, run.id) as r:
+            r.attach_resource(name, target, resource_type=resource_type)
+        return (
+            f"Attached {target.name} → run {run.uuid} as {name!r} "
+            f"(type={resource_type}).",
+            {
+                "kind": "invalidate",
+                "query_keys": [["run", run.uuid, "detail"]],
+                "label": f"Attached {name} to run",
+            },
+        )
+
+    # ── add_observable_to_sweep ───────────────────────────────────────────
+
+    def _tool_add_observable_to_sweep(
+        self,
+        sweep_uuid: str, name: str, dtype: str,
+        unit: str = "",
+        stage: str = "result",
+        description: str = "",
+    ) -> tuple[str, dict]:
+        sw = self._resolve_sweep(sweep_uuid)
+        valid = {"scalar", "array_1d", "array_2d", "array_3d", "image", "image_set", "video"}
+        if dtype not in valid:
+            return (f"add_observable_to_sweep: dtype must be one of {sorted(valid)}",
+                    {"kind": "toast", "level": "warn", "message": "bad dtype"})
+        obs = self._store.create_observable(
+            catalogue_id=self._catalogue_id,
+            sweep_id=sw.id,
+            name=name, stage=stage,
+            dtype=dtype, unit=unit or None,
+            description=description or None,
+        )
+        return (
+            f"Declared {obs.uuid} ({name}, dtype={dtype}) on sweep {sw.uuid}.",
+            {
+                "kind": "invalidate",
+                "query_keys": [["sweep", sw.uuid, "detail"]],
+                "label": f"Added observable {name!r}",
+            },
+        )
+
+    # ── record_value ───────────────────────────────────────────────────────
+
+    def _tool_record_value(
+        self, run_uuid: str, observable_name: str, value: float,
+    ) -> tuple[str, dict]:
+        run = self._resolve_run(run_uuid)
+        obs = self._store.get_observable_by_name(run.sweep_id, observable_name)
+        if obs is None:
+            return (f"Observable {observable_name!r} is not visible to this "
+                    "sweep. Declare it first via add_observable_to_sweep.",
+                    {"kind": "toast", "level": "warn",
+                     "message": "observable not found"})
+        self._store.record_value(run.id, obs.id, float(value), None)
+        return (
+            f"Recorded {observable_name}={value} on run {run.uuid}.",
+            {
+                "kind": "invalidate",
+                "query_keys": [["run", run.uuid, "detail"],
+                               ["sweep", run.sweep_id, "detail"]],
+                "label": f"Recorded {observable_name}={value}",
+            },
         )

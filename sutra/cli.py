@@ -25,9 +25,29 @@ def main() -> None:
 @click.option("--port", default=8000, show_default=True)
 @click.option("--reload", is_flag=True, default=False, help="Auto-reload on code changes.")
 def serve(path: str, host: str, port: int, reload: bool) -> None:
-    """Start the Sutra API + web UI server."""
+    """Start the Sutra API + web UI server.
+
+    Auto-loads environment variables from `.env` files in (cwd, catalogue
+    root, $HOME) so OpenAI / Anthropic / OpenRouter API keys can be set
+    once and forgotten. Variables already in the environment win over
+    `.env` values (standard precedence).
+    """
     import uvicorn
     from .api.app import create_app
+
+    # Walk up from the catalogue path and from cwd; first hit wins for any
+    # given key (default `load_dotenv` semantics).
+    try:
+        from dotenv import load_dotenv
+        for candidate in (
+            Path(path) / ".env",
+            Path(".env"),
+            Path.home() / ".sutra" / ".env",
+        ):
+            if candidate.exists():
+                load_dotenv(candidate, override=False)
+    except ImportError:
+        pass
 
     app = create_app(path)
     click.echo(f"Sutra running at http://{host}:{port}")

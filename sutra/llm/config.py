@@ -22,6 +22,18 @@ class LLMConfig:
     def load(cls, catalogue_root: Path | None = None) -> "LLMConfig":
         """
         Precedence: env vars > .sutra/llm.json > defaults.
+
+        Convenience: ``SUTRA_LLM_PROVIDER`` sets sensible defaults for a
+        named provider. Explicit ``SUTRA_LLM_BASE_URL`` / _MODEL / _API_KEY
+        still override the preset. Supported presets:
+
+          - openai      → api.openai.com/v1, default model gpt-4o-mini,
+                          api_key from OPENAI_API_KEY.
+          - openrouter  → openrouter.ai/api/v1, default model
+                          anthropic/claude-3.5-sonnet, api_key from
+                          OPENROUTER_API_KEY. Use this to drive Claude
+                          (or any provider) through the same OpenAI SDK.
+          - ollama      → localhost:11434/v1 (the existing default).
         """
         cfg = cls()
 
@@ -36,6 +48,22 @@ class LLMConfig:
                 except Exception:
                     pass
 
+        # Provider preset — applied AFTER llm.json so explicit env vars below
+        # can still override, but a typo-free way to point at a remote API.
+        provider = (os.environ.get("SUTRA_LLM_PROVIDER") or "").strip().lower()
+        if provider == "openai":
+            cfg.base_url = "https://api.openai.com/v1"
+            cfg.model    = cfg.model if cfg.model != "qwen2.5:3b" else "gpt-4o-mini"
+            cfg.api_key  = os.environ.get("OPENAI_API_KEY", "") or cfg.api_key
+        elif provider == "openrouter":
+            cfg.base_url = "https://openrouter.ai/api/v1"
+            cfg.model    = cfg.model if cfg.model != "qwen2.5:3b" else "anthropic/claude-3.5-sonnet"
+            cfg.api_key  = os.environ.get("OPENROUTER_API_KEY", "") or cfg.api_key
+        elif provider == "ollama":
+            cfg.base_url = "http://localhost:11434/v1"
+            cfg.api_key  = "ollama"
+
+        # Explicit vars still win — last word in precedence.
         if base_url := os.environ.get("SUTRA_LLM_BASE_URL"):
             cfg.base_url = base_url
         if model := os.environ.get("SUTRA_LLM_MODEL"):
