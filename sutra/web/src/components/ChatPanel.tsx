@@ -500,10 +500,34 @@ function MessageView({
                 // index.css under .chat-md so it stays editable centrally.
                 p:  ({ children }) => <p>{renderInlineRefs(children)}</p>,
                 li: ({ children }) => <li>{renderInlineRefs(children)}</li>,
-                code: ({ inline, children, ...props }: { inline?: boolean; children?: React.ReactNode }) =>
-                  inline
-                    ? <code className="mono text-[11.5px] bg-paper-2 px-1 py-0.5">{children}</code>
-                    : <code {...props} className="block mono text-[11px] bg-paper-2 p-2 my-2 overflow-x-auto">{children}</code>,
+                code: ({ inline, children, ...props }: { inline?: boolean; children?: React.ReactNode }) => {
+                  if (!inline) {
+                    return <code {...props} className="block mono text-[11px] bg-paper-2 p-2 my-2 overflow-x-auto">{children}</code>;
+                  }
+                  // Linkify bare-UUID inline code so `obs-…` / `nplot-…` /
+                  // `sweep-…` etc. become click-throughs without losing the
+                  // monospace styling.
+                  const text = String(children ?? "").trim();
+                  const m = text.match(
+                    /^(nplot-|sweep-|run-|resource-|study-|obs-|obsval-)[0-9a-f-]{8,}$/,
+                  );
+                  if (m) {
+                    const kind = prefixToKind(m[1]);
+                    const href = kind ? uuidLinkFor(kind, text) : "";
+                    if (href) {
+                      return (
+                        <a
+                          href={href}
+                          title={text}
+                          className="mono text-[11.5px] bg-paper-2 px-1 py-0.5 text-accent underline decoration-dotted"
+                        >
+                          {text.slice(0, 16)}…
+                        </a>
+                      );
+                    }
+                  }
+                  return <code className="mono text-[11.5px] bg-paper-2 px-1 py-0.5">{children}</code>;
+                },
               }}
             >
               {msg.content}
