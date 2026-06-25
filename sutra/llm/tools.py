@@ -141,6 +141,36 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "read_run_code",
+            "description": (
+                "Read the contents of a file at the exact git commit that "
+                "produced a run. Use to inspect the solver/source that "
+                "generated an observable value or to diagnose a failed run "
+                "without trusting the working-tree version. Reads "
+                "`git show <run.provenance.git_commit>:<path>` — read-only, "
+                "no checkout. Skips when the run has no git_commit recorded "
+                "(dirty submission or non-git workdir)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_uuid": {"type": "string"},
+                    "path":     {"type": "string",
+                                 "description":
+                                 "Path relative to the repo root. e.g. "
+                                 "'examples/heat.py'."},
+                    "max_lines": {"type": "integer",
+                                  "description":
+                                  "Truncate output to this many lines. "
+                                  "Default 200."},
+                },
+                "required": ["run_uuid", "path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "compare_runs",
             "description": (
                 "Side-by-side comparison of 2-10 runs: parameters and scalar observables "
@@ -631,12 +661,69 @@ class ToolHandler:
                     f"  size={r.file_size:,}B"
                 )
 
-        if run.provenance:
-            cmd = run.provenance.get("command")
-            if cmd:
-                parts.append(f"\nCommand: {' '.join(str(c) for c in cmd)}")
+        prov = run.provenance or {}
+        if prov:
+            parts.append("\nProvenance:")
+            for k in ("git_commit", "git_branch", "git_dirty", "git_remote",
+                     "command", "params_file", "slurm_job_id", "slurm_script"):
+                v = prov.get(k)
+                if v in (None, "", []):
+                    continue
+                if k == "command" and isinstance(v, list):
+                    parts.append(f"  command:    {' '.join(str(c) for c in v)}")
+                else:
+                    parts.append(f"  {k:11s} {v}")
+            argv = prov.get("argv")
+            if argv:
+                parts.append(f"  argv:        {' '.join(str(a) for a in argv)}")
+            env = prov.get("env") or {}
+            if env:
+                parts.append(f"  env:         {len(env)} captured key(s)")
 
         return "\n".join(parts)
+
+    # ── read_run_code ──────────────────────────────────────────────────────
+
+    def _tool_read_run_code(
+        self,
+        run_uuid: str,
+        path: str,
+        max_lines: int = 200,
+    ) -> str:
+        """Return the file at the run's git_commit. Bounded by max_lines."""
+        import subprocess
+        run = self._resolve_run(run_uuid)
+        commit = (run.provenance or {}).get("git_commit")
+        if not commit:
+            return ("This run has no git_commit recorded (likely submitted "
+                    "with --allow-dirty or from a non-git workdir). Read the "
+                    "current working-tree version directly if you need the "
+                    "source.")
+        # Use the server's working directory — `git` walks up from there to
+        # find the enclosing .git dir. Conventional Sutra pattern: launch
+        # `sutra serve` from the repo root, so this resolves cleanly.
+        # Falls through to a clear error otherwise.
+        try:
+            result = subprocess.run(
+                ["git", "show", f"{commit}:{path}"],
+                capture_output=True, text=True, timeout=10,
+            )
+        except (subprocess.TimeoutExpired, OSError) as e:
+            return f"git show failed: {e}"
+        if result.returncode != 0:
+            stderr = result.stderr.strip()
+            return f"git show returned {result.returncode}: {stderr[:300]}"
+        lines = result.stdout.splitlines()
+        if len(lines) > max_lines:
+            head = lines[: max_lines - 10]
+            tail = lines[-8:]
+            return (
+                f"# {path} @ {commit[:12]}\n"
+                + "\n".join(head)
+                + f"\n\n... [{len(lines) - max_lines} lines elided] ...\n\n"
+                + "\n".join(tail)
+            )
+        return f"# {path} @ {commit[:12]}\n" + result.stdout
 
     # ── read_run_log ───────────────────────────────────────────────────────
 
