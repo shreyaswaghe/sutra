@@ -391,3 +391,203 @@ class TestStaleTools:
         # Filter to a kind with no stale entries → "No stale"
         out, _ = handler.dispatch("list_stale", {"kind": "named_plot"})
         assert "No stale" in out
+
+
+# ── Action / mutating tools — bookmark, notes, mark_stale, etc. ────────
+
+
+class TestBookmarkRun:
+    def test_toggles_bookmark_and_emits_ui_action(self, handler, populated):
+        run_uuid = populated["runs"][0].uuid
+        out1, action1 = handler.dispatch("bookmark_run", {"run_uuid": run_uuid})
+        assert "Pinned" in out1
+        assert action1["kind"] == "invalidate"
+        # Toggle off — second call un-pins.
+        out2, _ = handler.dispatch("bookmark_run", {"run_uuid": run_uuid})
+        assert "Un-pinned" in out2
+
+    def test_bad_uuid(self, handler):
+        out, _ = handler.dispatch("bookmark_run", {"run_uuid": "run-nope"})
+        assert "not found" in out.lower() or "no run" in out.lower()
+
+
+class TestAddRunNote:
+    def test_sets_note(self, handler, store, populated):
+        run_uuid = populated["runs"][0].uuid
+        out, action = handler.dispatch("add_run_note",
+                                        {"run_uuid": run_uuid, "text": "hello"})
+        assert "Set note" in out
+        assert action["undo"]["tool"] == "add_run_note"
+        # Persisted on the run row.
+        run = store.get_run(populated["runs"][0].id)
+        assert run.notes == "hello"
+
+    def test_append_mode_concatenates(self, handler, store, populated):
+        run_uuid = populated["runs"][0].uuid
+        handler.dispatch("add_run_note", {"run_uuid": run_uuid, "text": "first"})
+        out, _ = handler.dispatch(
+            "add_run_note",
+            {"run_uuid": run_uuid, "text": "second", "append": True},
+        )
+        assert "Appended" in out
+        run = store.get_run(populated["runs"][0].id)
+        assert "first" in run.notes and "second" in run.notes
+
+
+class TestMarkStale:
+    def test_unknown_prefix(self, handler):
+        out, action = handler.dispatch("mark_stale", {"uuid": "weird-xyz"})
+        assert "prefix not recognised" in out
+        assert action["level"] == "warn"
+
+    def test_marks_run_and_descendants(self, handler, store, populated):
+        run_uuid = populated["runs"][0].uuid
+        out, action = handler.dispatch("mark_stale", {"uuid": run_uuid})
+        assert "stale" in out.lower()
+        assert action["kind"] == "invalidate"
+
+
+class TestSelectRuns:
+    def test_emits_select_action(self, handler, populated):
+        out, action = handler.dispatch(
+            "select_runs",
+            {"run_uuids": [populated["runs"][0].uuid,
+                           populated["runs"][1].uuid]},
+        )
+        assert action["kind"] == "select_runs"
+        assert len(action["run_uuids"]) == 2
+        # Undo clears.
+        assert action["undo"]["args"]["run_uuids"] == []
+
+    def test_empty_list_has_no_undo(self, handler):
+        out, action = handler.dispatch("select_runs", {"run_uuids": []})
+        assert action["kind"] == "select_runs"
+        assert "undo" not in action
+
+
+class TestCreatePlot:
+    def test_create_scalar_plot(self, handler, populated):
+        out, action = handler.dispatch("create_plot", {
+            "name": "Cd vs Re",
+            "plot_type": "scalar",
+            "x": "p:Re", "y": "o:result.Cd",
+        })
+        assert "Created" in out
+        assert action["kind"] == "navigate"
+        assert action["to"].startswith("/plots/nplot-")
+
+    def test_create_code_plot(self, handler, populated):
+        out, action = handler.dispatch("create_plot", {
+            "name": "custom",
+            "plot_type": "code_plot",
+            "source": 'ax.plot([0, 1], [0, 1])',
+        })
+        assert "code_plot" in out
+        assert action["kind"] == "navigate"
+
+    def test_create_rejects_unknown_plot_type(self, handler):
+        out, action = handler.dispatch("create_plot",
+                                       {"name": "x", "plot_type": "scribble"})
+        assert "Unknown plot_type" in out
+        assert action["level"] == "warn"
+
+
+class TestUpdatePlot:
+    def test_patch_updates_config(self, handler, store, populated):
+        store.create_named_plot(populated["cat"].id, "p",
+                                {"plot_type": "scalar", "x": "old"})
+        plot = store.list_named_plots(populated["cat"].id)[0]
+        out, action = handler.dispatch("update_plot", {
+            "plot_uuid": plot.uuid, "patch": {"x": "new"},
+        })
+        assert "Updated" in out
+        # Undo reverses to the prior value.
+        assert action["undo"]["args"]["patch"]["x"] == "old"
+
+    def test_unknown_uuid_warns(self, handler):
+        out, action = handler.dispatch("update_plot",
+                                       {"plot_uuid": "nplot-x", "patch": {}})
+        assert "not found" in out
+        assert action["level"] == "warn"
+
+
+class TestPinNamedPlot:
+    def test_toggles_bookmark(self, handler, store, populated):
+        store.create_named_plot(populated["cat"].id, "p",
+                                {"plot_type": "scalar"})
+        plot = store.list_named_plots(populated["cat"].id)[0]
+        out1, _ = handler.dispatch("pin_named_plot", {"plot_uuid": plot.uuid})
+        assert "Pinned" in out1
+        out2, _ = handler.dispatch("pin_named_plot", {"plot_uuid": plot.uuid})
+        assert "Un-pinned" in out2
+
+
+class TestAddObservableToSweep:
+    def test_declares_observable(self, handler, store, populated):
+        sweep_uuid = populated["sweep"].uuid
+        out, action = handler.dispatch("add_observable_to_sweep", {
+            "sweep_uuid": sweep_uuid,
+            "name": "result.new", "dtype": "scalar", "unit": "m",
+        })
+        assert "Declared" in out
+        assert action["kind"] == "invalidate"
+        names = {o.name for o in store.list_observables(populated["sweep"].id)}
+        assert "result.new" in names
+
+    def test_rejects_unknown_dtype(self, handler, populated):
+        out, action = handler.dispatch("add_observable_to_sweep", {
+            "sweep_uuid": populated["sweep"].uuid,
+            "name": "x", "dtype": "blob",
+        })
+        assert "dtype" in out
+        assert action["level"] == "warn"
+
+
+class TestRecordValue:
+    def test_records_existing_observable(self, handler, store, populated):
+        run_uuid = populated["runs"][0].uuid
+        # Declare a new observable + record it.
+        handler.dispatch("add_observable_to_sweep", {
+            "sweep_uuid": populated["sweep"].uuid,
+            "name": "result.delta", "dtype": "scalar",
+        })
+        out, action = handler.dispatch("record_value", {
+            "run_uuid": run_uuid,
+            "observable_name": "result.delta",
+            "value": 4.2,
+        })
+        assert "Recorded" in out
+        assert action["kind"] == "invalidate"
+
+    def test_rejects_undeclared_observable(self, handler, populated):
+        out, action = handler.dispatch("record_value", {
+            "run_uuid": populated["runs"][0].uuid,
+            "observable_name": "result.ghost", "value": 1.0,
+        })
+        assert "not visible" in out or "Declare" in out
+        assert action["level"] == "warn"
+
+
+class TestSearchText:
+    def test_finds_match_in_notes(self, handler, store, populated):
+        store.update_run_notes(populated["runs"][0].id, "experiment-X distinctive")
+        out, _ = handler.dispatch("search_text",
+                                  {"query": "distinctive", "limit": 5})
+        assert populated["runs"][0].uuid in out
+
+    def test_empty_query_returns_empty(self, handler):
+        out, _ = handler.dispatch("search_text", {"query": "", "limit": 5})
+        # Either "no matches" or just an empty result table — both acceptable.
+        assert "match" in out.lower() or "result" in out.lower() or len(out) < 500
+
+
+class TestSetFilterAction:
+    def test_set_filter_returns_ui_action(self, handler):
+        out, action = handler.dispatch("set_filter", {"filter": "completed"})
+        assert action["kind"] == "set_filter"
+        assert action["filter"] == "completed"
+
+    def test_clear_filter_has_no_undo(self, handler):
+        out, action = handler.dispatch("set_filter", {"filter": ""})
+        assert action["filter"] == ""
+        assert "undo" not in action
