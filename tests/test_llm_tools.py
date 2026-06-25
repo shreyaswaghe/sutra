@@ -591,3 +591,140 @@ class TestSetFilterAction:
         out, action = handler.dispatch("set_filter", {"filter": ""})
         assert action["filter"] == ""
         assert "undo" not in action
+
+
+# ── Analytical query tools ─────────────────────────────────────────────
+
+
+class TestAggregateValues:
+    def test_groupby_returns_per_group_aggregate(self, handler, populated):
+        out, _ = handler.dispatch("aggregate_values", {
+            "sweep_uuid": populated["sweep"].uuid,
+            "observable": "result.Cd",
+            "group_by":   "Re",
+            "agg":        "mean",
+        })
+        # Three Re values → three rows in the output.
+        assert "Re=10000" in out
+        assert "Re=100000" in out
+        assert "Re=1000000" in out
+
+    def test_overall_aggregate_without_group_by(self, handler, populated):
+        out, _ = handler.dispatch("aggregate_values", {
+            "sweep_uuid": populated["sweep"].uuid,
+            "observable": "result.Cd",
+            "agg":        "max",
+        })
+        # max(result.Cd) = 0.05 across the three populated runs.
+        assert "0.05" in out
+
+    def test_unknown_observable_returns_helpful_error(self, handler, populated):
+        out, _ = handler.dispatch("aggregate_values", {
+            "sweep_uuid": populated["sweep"].uuid,
+            "observable": "result.ghost",
+        })
+        assert "not in sweep" in out
+        assert "result.Cd" in out          # surfaces what IS available
+
+
+class TestDescribeObservable:
+    def test_describes_sweep_scoped_observable(self, handler, populated):
+        out, _ = handler.dispatch("describe_observable", {
+            "observable": "result.Cd",
+            "scope_uuid": populated["sweep"].uuid,
+        })
+        assert "n        =          3" in out
+        assert "min      =       0.01" in out
+        assert "max      =       0.05" in out
+
+    def test_catalogue_scope_when_no_scope_uuid(self, handler, populated):
+        out, _ = handler.dispatch("describe_observable", {
+            "observable": "result.Cl",
+        })
+        assert "n        =          3" in out
+
+    def test_unknown_observable(self, handler, populated):
+        out, _ = handler.dispatch("describe_observable", {
+            "observable": "result.never_recorded",
+        })
+        assert "no recorded values" in out
+
+
+class TestGrepRunLogs:
+    def test_empty_query_rejected(self, handler):
+        out, _ = handler.dispatch("grep_run_logs", {"query": ""})
+        assert "empty" in out
+
+    def test_no_matches_when_no_logs(self, handler, populated):
+        # The fixture catalogue has no stored stdout — grep finds nothing.
+        out, _ = handler.dispatch("grep_run_logs", {
+            "query": "anything",
+        })
+        assert "No log matches" in out
+
+
+class TestGetRunProvenance:
+    def test_returns_empty_message_when_no_provenance(self, handler, populated):
+        out, _ = handler.dispatch("get_run_provenance", {
+            "run_uuid": populated["runs"][0].uuid,
+        })
+        # populated fixture creates runs via Store directly, no provenance.
+        assert "no recorded provenance" in out
+
+    def test_returns_provenance_dict_when_present(self, handler, store, populated):
+        # Inject a minimal provenance row directly.
+        run = populated["runs"][0]
+        from sqlmodel import select
+        from sutra.core.models import Run
+        with store.session() as s:
+            row = s.exec(select(Run).where(Run.id == run.id)).first()
+            row.provenance = {
+                "argv": ["python", "x.py"],
+                "git_commit": "deadbeef",
+                "git_branch": "main",
+                "git_dirty": False,
+                "env": {"hostname": "host", "python": "3.11", "packages": {"sutra": "0.1.0", "numpy": "1.26"}},
+            }
+            s.add(row)
+            s.commit()
+
+        out, _ = handler.dispatch("get_run_provenance", {"run_uuid": run.uuid})
+        assert '"git_commit": "deadbeef"' in out
+        assert '"git_branch": "main"' in out
+        # Packages list is summarised, not dumped raw.
+        assert "Installed packages" in out
+        assert "sutra" in out
+
+
+class TestPivotTable:
+    def test_pivots_two_params(self, handler, store, populated):
+        # Extend the fixture: add a second param 'M' on each existing run.
+        # Easier: declare a third sweep with 2-axis grid.
+        cat = populated["cat"]
+        sweep = store.create_sweep(cat.id, "grid", "desc",
+                                   {"a": [1, 2], "b": [10, 20]}, {})
+        obs = store.create_observable(cat.id, "result.z", "result", "scalar",
+                                       None, None, sweep_id=sweep.id)
+        from sutra.core.models import RunStatus
+        for a, b, z in [(1, 10, 0.1), (1, 20, 0.2),
+                        (2, 10, 0.3), (2, 20, 0.4)]:
+            r = store.create_run(sweep.id, {"a": a, "b": b}, {})
+            store.update_run_status(r.id, RunStatus.completed)
+            store.record_value(r.id, obs.id, z, None)
+
+        out, _ = handler.dispatch("pivot_table", {
+            "sweep_uuid": sweep.uuid,
+            "observable": "result.z",
+            "row_param":  "a",
+            "col_param":  "b",
+        })
+        assert "0.1" in out and "0.4" in out
+
+    def test_missing_column(self, handler, populated):
+        out, _ = handler.dispatch("pivot_table", {
+            "sweep_uuid": populated["sweep"].uuid,
+            "observable": "result.Cd",
+            "row_param":  "Re",
+            "col_param":  "ghost",
+        })
+        assert "not in sweep" in out

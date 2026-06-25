@@ -1,6 +1,6 @@
 # Sutra
 
-**A workbook for computational experiments.** Wrap your simulation in
+**A workbook for computational experiments aiming to maximize** *delight*. Wrap your simulation in
 Sutra and you get:
 
 - a database of every run you ever did, with the params, scalars, arrays,

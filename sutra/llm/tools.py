@@ -648,6 +648,112 @@ TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "aggregate_values",
+            "description": (
+                "Group-by aggregation over a sweep's scalar observable. Avoids "
+                "fetching every row when you only need a per-group statistic — "
+                "e.g. 'mean result.energy grouped by alpha' returns one row per "
+                "alpha value. Pass group_by='' for a single overall aggregate."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sweep_uuid":      {"type": "string", "description": "Sweep UUID or name."},
+                    "observable":      {"type": "string", "description": "Scalar observable to aggregate (e.g. 'result.energy')."},
+                    "group_by":        {"type": "string", "description": "Parameter or column name to group by. Empty for overall aggregate."},
+                    "agg":             {"type": "string", "enum": ["mean", "median", "std", "min", "max", "sum", "count"], "description": "Aggregation function. Default 'mean'."},
+                },
+                "required": ["sweep_uuid", "observable"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "describe_observable",
+            "description": (
+                "Statistical summary (n, mean, std, min, p25, p50, p75, max, "
+                "missing) for a scalar observable across a sweep or study. "
+                "One call replaces query_runs + manual arithmetic — use this "
+                "first when a user asks 'what's the distribution / range of X'."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "observable": {"type": "string", "description": "Scalar observable name."},
+                    "scope_uuid": {"type": "string", "description": "Sweep UUID, study UUID, or empty for the whole catalogue."},
+                },
+                "required": ["observable"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "grep_run_logs",
+            "description": (
+                "Full-text search across stored stdout/stderr resources of runs. "
+                "Returns matching runs with the matching line. Essential for "
+                "questions like 'which runs failed with OOM' or 'find the run "
+                "where X converged'. Distinct from search_text which only "
+                "looks at notes + observable names."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query":      {"type": "string", "description": "Substring or case-insensitive regex to match in log lines."},
+                    "sweep_uuid": {"type": "string", "description": "Restrict to one sweep. Empty for catalogue-wide."},
+                    "limit":      {"type": "integer", "description": "Max matching runs to return. Default 20."},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_run_provenance",
+            "description": (
+                "Provenance for one run: git SHA / branch / dirty-flag, argv, "
+                "hostname, Python version, installed package versions, recorded "
+                "commands. Use when comparing two runs that should be identical "
+                "but aren't, or when reproducing a run from scratch."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_uuid": {"type": "string", "description": "Run UUID."},
+                },
+                "required": ["run_uuid"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "pivot_table",
+            "description": (
+                "2-D pivot of a scalar observable across two parameter axes. "
+                "Returns rows × cols table of the aggregated value. Useful "
+                "for parameter-sweep dashboards (e.g. 'Cd as a table of "
+                "Re × angle-of-attack')."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sweep_uuid": {"type": "string", "description": "Sweep UUID or name."},
+                    "observable": {"type": "string", "description": "Scalar observable to pivot."},
+                    "row_param":  {"type": "string", "description": "Parameter for rows."},
+                    "col_param":  {"type": "string", "description": "Parameter for cols."},
+                    "agg":        {"type": "string", "enum": ["mean", "median", "min", "max", "first"], "description": "How to collapse duplicates. Default 'mean'."},
+                },
+                "required": ["sweep_uuid", "observable", "row_param", "col_param"],
+            },
+        },
+    },
 ]
 
 
@@ -1673,4 +1779,200 @@ class ToolHandler:
                                ["sweep", run.sweep_id, "detail"]],
                 "label": f"Recorded {observable_name}={value}",
             },
+        )
+
+    # ── Analytical queries ────────────────────────────────────────────────
+
+    def _tool_aggregate_values(
+        self, sweep_uuid: str, observable: str,
+        group_by: str = "", agg: str = "mean",
+    ) -> str:
+        sw = self._resolve_sweep(sweep_uuid)
+        df = self._sweep_df(sw.id)
+        if df.empty:
+            return f"Sweep {sw.name} has no scalar values recorded yet."
+        if observable not in df.columns:
+            scalars = sorted(c for c in df.columns
+                             if c not in ("run_uuid", "status"))
+            return (f"Observable {observable!r} not in sweep. "
+                    f"Available scalars: {scalars[:20]}")
+        if agg not in {"mean", "median", "std", "min", "max", "sum", "count"}:
+            return f"Unknown agg {agg!r}. Try mean/median/std/min/max/sum/count."
+
+        if not group_by:
+            val = getattr(df[observable].dropna(), agg)()
+            return (f"{agg}({observable}) over {sw.name}: {val:.6g} "
+                    f"(n={int(df[observable].notna().sum())} non-null rows)")
+
+        if group_by not in df.columns:
+            return (f"Group-by column {group_by!r} not in sweep. "
+                    f"Available: {sorted(df.columns)[:20]}")
+        grouped = df.dropna(subset=[observable]).groupby(group_by)[observable]
+        series = getattr(grouped, agg)()
+        lines = [f"{agg}({observable}) by {group_by} on {sw.name}:"]
+        for key, val in series.sort_index().items():
+            lines.append(f"  {group_by}={key}: {val:.6g}")
+        return "\n".join(lines)
+
+    def _tool_describe_observable(
+        self, observable: str, scope_uuid: str = "",
+    ) -> str:
+        # Figure out which sweeps to scan.
+        if not scope_uuid:
+            sweeps = self._store.list_sweeps(self._catalogue_id)
+            scope_label = "catalogue"
+        elif scope_uuid.startswith("study-"):
+            study = self._store.get_study_by_uuid(scope_uuid)
+            if study is None:
+                return f"Study {scope_uuid!r} not found."
+            sweeps = self._store.list_sweeps_in_study(study.id)
+            scope_label = f"study {study.name!r}"
+        else:
+            sw = self._resolve_sweep(scope_uuid)
+            sweeps, scope_label = [sw], f"sweep {sw.name!r}"
+
+        values: list[float] = []
+        for sw in sweeps:
+            df = self._sweep_df(sw.id)
+            if observable in df.columns:
+                values.extend(df[observable].dropna().astype(float).tolist())
+        if not values:
+            return (f"Observable {observable!r} has no recorded values in "
+                    f"{scope_label}.")
+
+        s = pd.Series(values)
+        return (
+            f"describe({observable}) over {scope_label}\n"
+            f"  n        = {len(s):>10d}\n"
+            f"  mean     = {s.mean():>10.6g}\n"
+            f"  std      = {s.std():>10.6g}\n"
+            f"  min      = {s.min():>10.6g}\n"
+            f"  p25      = {s.quantile(0.25):>10.6g}\n"
+            f"  median   = {s.median():>10.6g}\n"
+            f"  p75      = {s.quantile(0.75):>10.6g}\n"
+            f"  max      = {s.max():>10.6g}"
+        )
+
+    def _tool_grep_run_logs(
+        self, query: str, sweep_uuid: str = "", limit: int = 20,
+    ) -> str:
+        import re as _re
+        if not query.strip():
+            return "grep_run_logs: empty query."
+        try:
+            pattern = _re.compile(query, _re.IGNORECASE)
+        except _re.error:
+            # Plain-substring fallback if the query isn't a valid regex.
+            pattern = _re.compile(_re.escape(query), _re.IGNORECASE)
+
+        if sweep_uuid:
+            sweeps = [self._resolve_sweep(sweep_uuid)]
+        else:
+            sweeps = self._store.list_sweeps(self._catalogue_id)
+
+        from ..core.resource_store import ResourceStore
+        store = ResourceStore(self._resource_root)
+        matches: list[str] = []
+        run_count = 0
+        for sw in sweeps:
+            for run in self._store.list_runs(sw.id):
+                resources = self._store.list_resources_for_run(run.id)
+                log_files = [r for r in resources
+                             if r.name in ("stdout", "stderr")
+                             or r.resource_type in ("stdout", "stderr")]
+                hit_for_run: str | None = None
+                for r in log_files:
+                    path = store.get_path(r.file_hash) if r.stored else Path(r.path or "")
+                    if not path.exists():
+                        continue
+                    try:
+                        text = path.read_text(errors="replace")
+                    except OSError:
+                        continue
+                    for line in text.splitlines():
+                        if pattern.search(line):
+                            hit_for_run = line.strip()[:200]
+                            break
+                    if hit_for_run:
+                        break
+                if hit_for_run is not None:
+                    run_count += 1
+                    matches.append(f"  {run.uuid} ({sw.name}): {hit_for_run}")
+                    if run_count >= limit:
+                        break
+            if run_count >= limit:
+                break
+
+        if not matches:
+            return f"No log matches for {query!r} (searched {len(sweeps)} sweep(s))."
+        head = (
+            f"{run_count} run(s) matched {query!r}"
+            + (f" (capped at {limit})" if run_count >= limit else "")
+            + ":\n"
+        )
+        return head + "\n".join(matches)
+
+    def _tool_get_run_provenance(self, run_uuid: str) -> str:
+        import json as _json
+        run = self._resolve_run(run_uuid)
+        prov = run.provenance or {}
+        if not prov:
+            return f"Run {run.uuid} has no recorded provenance."
+        # Surface the structured fields verbatim — let the LLM read JSON.
+        env = prov.get("env", {}) or {}
+        packages = env.pop("packages", None) if isinstance(env, dict) else None
+        shape: dict = {
+            "run_uuid":   run.uuid,
+            "git_commit": prov.get("git_commit"),
+            "git_branch": prov.get("git_branch"),
+            "git_dirty":  prov.get("git_dirty"),
+            "git_remote": prov.get("git_remote"),
+            "argv":       prov.get("argv"),
+            "command":    prov.get("command"),
+            "commands":   prov.get("commands"),
+            "env":        env,
+        }
+        out = _json.dumps(shape, indent=2, default=str)
+        # Packages list can be huge; surface only the count + a few key entries.
+        if packages:
+            keys_of_interest = sorted(
+                k for k in packages
+                if k.lower() in {"sutra", "numpy", "pandas", "h5py",
+                                  "scipy", "torch", "tensorflow", "jax",
+                                  "matplotlib"}
+            )
+            sample = {k: packages[k] for k in keys_of_interest}
+            out += (
+                f"\n\nInstalled packages: {len(packages)} total. "
+                f"Selected: {_json.dumps(sample, indent=2)}"
+            )
+        return out
+
+    def _tool_pivot_table(
+        self, sweep_uuid: str, observable: str,
+        row_param: str, col_param: str, agg: str = "mean",
+    ) -> str:
+        sw = self._resolve_sweep(sweep_uuid)
+        df = self._sweep_df(sw.id)
+        if df.empty:
+            return f"Sweep {sw.name} has no scalar values recorded yet."
+        for col in (observable, row_param, col_param):
+            if col not in df.columns:
+                return (f"Column {col!r} not in sweep. "
+                        f"Available: {sorted(df.columns)[:20]}")
+        if agg not in {"mean", "median", "min", "max", "first"}:
+            return f"Unknown agg {agg!r}. Try mean/median/min/max/first."
+        # pandas pivot_table accepts "first" as a callable; use lambda fallback.
+        aggfunc = (lambda s: s.iloc[0]) if agg == "first" else agg
+        try:
+            pv = df.pivot_table(
+                values=observable, index=row_param, columns=col_param,
+                aggfunc=aggfunc,
+            )
+        except Exception as e:
+            return f"pivot_table failed: {e}"
+        # Format as a small text table; pandas to_string is good enough.
+        return (
+            f"pivot({observable}, rows={row_param}, cols={col_param}, agg={agg})"
+            f" on {sw.name}:\n{pv.to_string(float_format=lambda x: f'{x:.4g}')}"
         )

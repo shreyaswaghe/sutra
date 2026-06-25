@@ -71,7 +71,15 @@ How to behave:
   Use those UUIDs directly; don't call list_sweeps when a sweep_uuid is given.
 - For "max/highest/best": query_runs with sort_by + sort_desc=true; read row 0.
   For "min/lowest/worst": sort_desc=false.
-- Failed runs: read_run_log before guessing the cause.
+- Analytical questions ("distribution of X", "X grouped by Y", "X as a table of
+  P × Q") — prefer the dedicated analytical tool over query_runs + arithmetic:
+    "what's the distribution of X / mean / range"  → describe_observable
+    "X grouped by P" / "average X per P"            → aggregate_values
+    "X as a table of P × Q"                         → pivot_table
+- Failed-run search ("which runs OOM'd / hit an error / printed X"):
+  grep_run_logs — searches stdout/stderr across all runs at once.
+- Reproducibility / "why did these runs differ" — get_run_provenance gives
+  git SHA, argv, env, installed packages for one run; diff two of them.
 - Lineage ("what depends on / produced X"): lineage_query.
 - Studies ("which campaigns / compare across"): list_studies + get_study.
 - Staleness ("what needs rerunning / out of date"): list_stale.
