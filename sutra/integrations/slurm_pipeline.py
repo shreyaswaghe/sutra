@@ -343,3 +343,233 @@ def make_sutra_ensemble_recorder(
         return recorded
 
     return record
+
+
+# ── status-sync bridge ────────────────────────────────────────────────────────
+
+# Slurm states that mean "the task is over" — used by the bridge to decide
+# which Sutra status to flip a run to. Anything not in either set is left
+# alone (still running / pending / unknown).
+_SLURM_TERMINAL_OK   = {"COMPLETED", "CD"}
+_SLURM_TERMINAL_FAIL = {"FAILED", "F", "TIMEOUT", "TO",
+                        "CANCELLED", "CA", "CANCELLED+", "OUT_OF_MEMORY", "OOM",
+                        "NODE_FAIL", "NF", "BOOT_FAIL", "BF",
+                        "PREEMPTED", "PR", "DEADLINE", "DL"}
+
+
+class SutraMonitorBridge:
+    """Sync Slurm task states into Sutra runs.
+
+    Solves the "job died, Sutra Run is stuck on `submitted` forever" problem.
+    Polls ``squeue``/``sacct`` (via slurm-pipeline's ``SlurmMonitor`` when
+    present, otherwise via the stdlib helper ``sutra.slurm.query_job_status``)
+    and applies terminal-state transitions to the catalogue.
+
+    The mapping ``task_index → run`` works because ``submit_slurm()`` stamps
+    each run with a ``slurm_array_task_id`` tag at submission time. Pre-build
+    the lookup once per bridge instance — the run set is fixed for a sweep.
+
+    Typical usage from the login node:
+
+        from sutra.integrations.slurm_pipeline import SutraMonitorBridge
+
+        bridge = SutraMonitorBridge(cat, sweep.id, job_id=job_id)
+        bridge.sync_loop(interval=30, harvest_on_complete=True)
+    """
+
+    def __init__(self, catalogue, sweep_id: int, job_id: str,
+                 monitor: object | None = None) -> None:
+        self._cat       = catalogue
+        self._store     = catalogue._store
+        self._sweep_id  = sweep_id
+        self._job_id    = job_id
+        self._monitor   = monitor              # slurm_pipeline.SlurmMonitor or None
+        # Pre-build (task_index → run row) once. The set is fixed for the
+        # sweep's submitted runs, so re-scanning on every poll is waste.
+        self._by_task = self._build_task_index()
+
+    def _build_task_index(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for r in self._store.list_runs(self._sweep_id):
+            tag = (r.tags or {}).get("slurm_array_task_id")
+            if tag is not None:
+                out[str(tag)] = r
+        return out
+
+    # ── state lookup ─────────────────────────────────────────────────────
+
+    def _task_states(self) -> dict[str, str]:
+        """Return {task_index: slurm_state}. Prefer the injected monitor; fall
+        back to Sutra's own squeue parser for users without slurm-pipeline."""
+        if self._monitor is not None and hasattr(self._monitor, "task_states"):
+            return {str(k): str(v) for k, v in self._monitor.task_states().items()}
+        from ..slurm import query_job_status
+        return query_job_status(self._job_id)
+
+    # ── one-shot + loop ──────────────────────────────────────────────────
+
+    def sync_once(self) -> dict[str, int]:
+        """Apply terminal-state transitions; return per-state counts of
+        what changed this call. Idempotent — re-flipping an already-terminal
+        run is a no-op."""
+        from ..core.models import RunStatus
+        counts = {"completed": 0, "failed": 0, "skipped": 0}
+        states = self._task_states()
+        for task_index, state in states.items():
+            run = self._by_task.get(str(task_index))
+            if run is None:
+                counts["skipped"] += 1
+                continue
+            terminal: RunStatus | None = None
+            up = state.upper()
+            if up in _SLURM_TERMINAL_OK:
+                terminal = RunStatus.completed
+            elif up in _SLURM_TERMINAL_FAIL:
+                terminal = RunStatus.failed
+            if terminal is None:
+                continue
+            # Re-read to avoid clobbering a recorder that already flipped this
+            # run during the compute-side recording step.
+            fresh = self._store.get_run(run.id)
+            if fresh is None or fresh.status in (
+                RunStatus.completed, RunStatus.harvested, RunStatus.failed
+            ):
+                continue
+            self._store.update_run_status(run.id, terminal)
+            counts[terminal.value] += 1
+        return counts
+
+    def all_terminal(self) -> bool:
+        """True when every tracked run has reached a terminal Sutra status."""
+        from ..core.models import RunStatus
+        TERMINAL = (RunStatus.completed, RunStatus.harvested, RunStatus.failed)
+        for r in self._by_task.values():
+            fresh = self._store.get_run(r.id)
+            if fresh is None or fresh.status not in TERMINAL:
+                return False
+        return True
+
+    def sync_loop(
+        self,
+        interval: float = 30.0,
+        harvest_on_complete: bool = True,
+        timeout: float | None = None,
+    ) -> dict[str, int]:
+        """Block until every tracked run is terminal, then optionally harvest.
+
+        Returns cumulative per-state counts. Raises TimeoutError if *timeout*
+        is set and elapses before all runs reach terminal."""
+        import time
+        totals = {"completed": 0, "failed": 0, "skipped": 0}
+        deadline = (time.monotonic() + timeout) if timeout else None
+        while True:
+            delta = self.sync_once()
+            for k, v in delta.items():
+                totals[k] = totals.get(k, 0) + v
+            if self.all_terminal():
+                break
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"SutraMonitorBridge.sync_loop: not all tasks terminal "
+                    f"after {timeout:.0f}s — {totals}"
+                )
+            time.sleep(interval)
+        if harvest_on_complete:
+            self._cat.get_sweep(self._sweep_id).harvest()
+        return totals
+
+
+# ── sweep_from_scan adapter ───────────────────────────────────────────────────
+
+def sweep_from_scan(
+    catalogue,
+    scan,
+    *,
+    name: str,
+    observables,
+    description: str | None = None,
+    tags: dict | None = None,
+    extractors: dict | None = None,
+    plan: bool = True,
+):
+    """Create a Sutra Sweep that mirrors a slurm-pipeline ParameterScan.
+
+    Builds the parameter grid from the scan's configs, calls
+    ``catalogue.create_sweep`` with the supplied observables (+ optional
+    ``extractors``), and — when ``plan=True`` — pre-creates pending runs in
+    the SAME ORDER as ``scan.configs()`` so ``SLURM_ARRAY_TASK_ID`` aligns
+    with run order. That alignment is what lets
+    :class:`SutraMonitorBridge` map task index → run via the
+    ``slurm_array_task_id`` tag.
+
+    Args:
+        catalogue:  open ``sutra.Catalogue``.
+        scan:       a ``slurm_pipeline.ParameterScan`` (duck-typed —
+                    anything with ``parameter_names()`` + ``configs()``).
+        name:       sweep name.
+        observables: same list shape as ``catalogue.create_sweep``.
+        description / tags / extractors: forwarded to ``create_sweep``.
+        plan:       if True (default), call ``sweep.plan(scan.configs())``
+                    immediately so the runs exist before submission.
+
+    Returns the created ``Sweep`` (with planned runs if ``plan=True``).
+    """
+    configs = list(scan.configs())
+    if not configs:
+        raise ValueError("scan.configs() is empty — nothing to sweep over.")
+
+    keys = list(scan.parameter_names()) if hasattr(scan, "parameter_names") \
+           else list(configs[0].keys())
+    params: dict[str, list] = {}
+    for k in keys:
+        seen: dict[Any, None] = {}
+        for cfg in configs:
+            v = cfg.get(k)
+            seen.setdefault(v, None)
+        params[k] = list(seen)
+
+    kwargs: dict[str, Any] = {
+        "name": name, "parameters": params, "observables": observables,
+    }
+    if description is not None: kwargs["description"] = description
+    if tags is not None:        kwargs["tags"] = tags
+    if extractors is not None:  kwargs["extractors"] = extractors
+    sweep = catalogue.create_sweep(**kwargs)
+    if plan:
+        sweep.plan(configs)
+    return sweep
+
+
+# ── marker-file auto-harvest ──────────────────────────────────────────────────
+
+def wait_and_harvest_on_marker(
+    catalogue,
+    sweep_id: int,
+    marker_path: str | Path,
+    *,
+    poll: float = 30.0,
+    timeout: float | None = None,
+    force: bool = False,
+) -> int:
+    """Block until ``marker_path`` appears, then run ``sweep.harvest()``.
+
+    slurm-pipeline writes a ``completed.marker`` file when every task in
+    its run has finished. This is a lower-overhead alternative to the
+    polling bridge for fully unattended pipelines: no squeue calls, just
+    one stat per poll.
+
+    Returns the number of harvested runs. Raises ``TimeoutError`` if
+    ``timeout`` elapses before the marker appears.
+    """
+    import time
+    marker = Path(marker_path)
+    deadline = (time.monotonic() + timeout) if timeout else None
+    while not marker.exists():
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError(
+                f"wait_and_harvest_on_marker: {marker_path!s} did not appear "
+                f"within {timeout:.0f}s"
+            )
+        time.sleep(poll)
+    sweep = catalogue.get_sweep(sweep_id)
+    return sweep.harvest(force=force)

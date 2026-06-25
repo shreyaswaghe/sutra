@@ -804,19 +804,24 @@ class Sweep:
         user_script: str | Path,
         run_ids: list[int] | None = None,
         dry_run: bool = False,
+        config: object | None = None,
     ) -> str:
         """Submit pending runs as a Slurm job array.
 
         Generates a wrapper script that exports SUTRA_RUN_ID / SUTRA_CATALOGUE_PATH
-        for each array task, then execs the user's worker script.  Resource
-        directives (#SBATCH --partition / --time / --mem) belong in the user
-        script or passed as sbatch flags at submission time.
+        for each array task, then execs the user's worker script.
 
         Args:
             user_script: path to a bash worker script.
             run_ids:     explicit list of run IDs; defaults to all pending runs.
             dry_run:     if True, return the generated script text instead of
                          submitting.
+            config:      optional slurm-pipeline-shaped SlurmConfig. Duck-typed
+                         for ``modules``, ``conda_env``, ``setup_commands``,
+                         ``job_name``, and ``to_sbatch_args()``. Lets a
+                         slurm-pipeline user reuse their existing config
+                         instead of re-specifying the environment in the
+                         worker script.
 
         Returns:
             Slurm job ID string, or the script text when dry_run=True.
@@ -831,7 +836,7 @@ class Sweep:
             raise ValueError("No pending runs to submit — call sweep.plan() first.")
 
         cat_path = self._catalogue_path or Path(".")
-        script = generate_array_script(run_ids, cat_path, user_script)
+        script = generate_array_script(run_ids, cat_path, user_script, config=config)
 
         if dry_run:
             return script
@@ -849,10 +854,17 @@ class Sweep:
         final_script = slurm_dir / f"{job_id}_{sweep_uuid}.sh"
         tmp_script.rename(final_script)
 
-        for rid in run_ids:
+        for task_index, rid in enumerate(run_ids):
             db_run = self._store.get_run(rid)
             if db_run is not None:
-                self._store.update_run_tags(rid, {**db_run.tags, "slurm_job_id": job_id})
+                # Both tags matter: slurm_job_id groups the array, and
+                # slurm_array_task_id is the index that lets SutraMonitorBridge
+                # map a (job_id, task_index) state event back to this run.
+                self._store.update_run_tags(rid, {
+                    **db_run.tags,
+                    "slurm_job_id":        job_id,
+                    "slurm_array_task_id": str(task_index),
+                })
                 self._store.update_run_status(rid, RunStatus.submitted)
                 prov = dict(db_run.provenance or {})
                 prov["slurm_job_id"] = job_id

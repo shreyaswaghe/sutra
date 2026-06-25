@@ -22,20 +22,53 @@ def generate_array_script(
     run_ids: list[int],
     catalogue_path: Path,
     user_script: str | Path,
+    config: object | None = None,
 ) -> str:
     """Return a bash script that maps Slurm array task indices to Sutra run IDs.
 
     The generated script exports SUTRA_RUN_ID and SUTRA_CATALOGUE_PATH, then
-    execs the user's worker script.  All #SBATCH resource directives
-    (--partition, --time, --mem-per-cpu, etc.) should live in the user script
-    or be passed as sbatch command-line flags.
+    execs the user's worker script.  Resource directives (--partition,
+    --time, --mem-per-cpu, etc.) should live in the user script or be
+    passed as sbatch command-line flags.
+
+    `config` (optional): any object that walks like slurm-pipeline's
+    `SlurmConfig` — duck-typed for `modules`, `conda_env`, `setup_commands`,
+    and `job_name`. Lets a slurm-pipeline user pass their existing config
+    instead of re-specifying the environment in the worker script.
     """
     n = len(run_ids)
+    job_name = getattr(config, "job_name", None) or "sutra"
     lines = [
         "#!/bin/bash",
-        f"#SBATCH --job-name=sutra",
+        f"#SBATCH --job-name={job_name}",
         f"#SBATCH --array=0-{n - 1}",
+    ]
+    # Extra sbatch directives the config asks for — partition, gres, cpus,
+    # mem, time, etc. Any attribute that maps cleanly to a `--key=val` flag
+    # via the config's `to_sbatch_args()` (slurm-pipeline shape).
+    if config is not None and hasattr(config, "to_sbatch_args"):
+        for k, v in config.to_sbatch_args().items():
+            if k in ("job-name", "array"):
+                continue                   # already emitted
+            lines.append(f"#SBATCH --{k}={v}")
+
+    lines += [
         "",
+    ]
+
+    # Environment setup — module load / conda / arbitrary shell prep.
+    if config is not None:
+        for mod in getattr(config, "modules", None) or []:
+            lines.append(f"module load {mod}")
+        conda_env = getattr(config, "conda_env", None)
+        if conda_env:
+            lines.append(f"conda activate {conda_env}")
+        for cmd in getattr(config, "setup_commands", None) or []:
+            lines.append(cmd)
+        if any(getattr(config, k, None) for k in ("modules", "conda_env", "setup_commands")):
+            lines.append("")
+
+    lines += [
         "# ── Sutra run-ID mapping ──────────────────────────────────────────────",
         "declare -A __SUTRA_IDS",
     ]
