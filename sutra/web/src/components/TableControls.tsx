@@ -29,6 +29,8 @@ export function TableControls({
   onToggleColumn,
   /** Optional reset to "show all columns". */
   onShowAll,
+  /** Optional "hide every column in the supplied list". */
+  onHideAll,
 }: {
   density: TableDensity;
   onChangeDensity: (d: TableDensity) => void;
@@ -36,6 +38,7 @@ export function TableControls({
   hidden: Set<string>;
   onToggleColumn: (key: string) => void;
   onShowAll?: () => void;
+  onHideAll?: (keys: string[]) => void;
 }) {
   return (
     <div className="flex items-center gap-3 flex-wrap">
@@ -44,6 +47,7 @@ export function TableControls({
         hidden={hidden}
         onToggle={onToggleColumn}
         onShowAll={onShowAll}
+        onHideAll={onHideAll}
       />
       <DensitySelect value={density} onChange={onChangeDensity} />
     </div>
@@ -83,11 +87,13 @@ function ColumnPicker({
   hidden,
   onToggle,
   onShowAll,
+  onHideAll,
 }: {
   cols: Col[];
   hidden: Set<string>;
   onToggle: (key: string) => void;
   onShowAll?: () => void;
+  onHideAll?: (keys: string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -152,14 +158,29 @@ function ColumnPicker({
       </button>
       {open && (
         <div className="absolute z-20 mt-1 left-0 bg-paper border border-rule shadow-lg min-w-[260px] max-h-[420px] flex flex-col">
-          <div className="border-b border-rule px-2 py-1.5">
+          <div className="border-b border-rule px-2 py-1.5 flex items-center gap-1.5">
             <input
               autoFocus
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="filter columns…"
               spellCheck={false}
-              className="w-full mono text-[11.5px] bg-paper border border-rule px-1.5 py-0.5 outline-none focus:border-accent text-ink placeholder:text-ink-fade"
+              className="flex-1 mono text-[11.5px] bg-paper border border-rule px-1.5 py-0.5 outline-none focus:border-accent text-ink placeholder:text-ink-fade"
+            />
+            <BulkToggle
+              label="all"
+              onClick={() => onShowAll?.()}
+              disabled={!onShowAll || hidden.size === 0}
+              title={q
+                ? "Show every column (also clears the search filter)"
+                : "Show every column"}
+            />
+            <BulkToggle
+              label="none"
+              onClick={() => onHideAll?.(filtered.map((c) => c.key))}
+              disabled={!onHideAll || filtered.length === 0}
+              title={q ? "Hide every column matching the filter"
+                       : "Hide every column"}
             />
           </div>
           <div className="overflow-y-auto flex-1 py-0.5">
@@ -222,18 +243,40 @@ function ColumnPicker({
               </div>
             )}
           </div>
-          {onShowAll && nHidden > 0 && (
-            <div className="border-t border-rule">
-              <button
-                onClick={onShowAll}
-                className="w-full text-left px-3 py-1.5 text-[12px] text-ink-fade hover:text-ink hover:bg-paper-2 transition-colors"
-              >
-                ↺ show all columns
-              </button>
-            </div>
-          )}
         </div>
       )}
     </div>
+  );
+}
+
+/** Tiny pill button used by checkbox lists for "select all" / "select none"
+ *  affordances. Visual companion to the search filter — same height, same
+ *  monospace eyebrow style. */
+export function BulkToggle({
+  label,
+  onClick,
+  disabled,
+  title,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  title?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      className={cn(
+        "mono text-[10px] uppercase tracking-wider border px-1.5 h-[22px] inline-flex items-center leading-none transition-colors",
+        disabled
+          ? "border-rule text-ink-fade/40 cursor-not-allowed"
+          : "border-rule text-ink-soft hover:text-ink hover:border-ink-soft",
+      )}
+    >
+      {label}
+    </button>
   );
 }

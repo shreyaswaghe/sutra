@@ -72,6 +72,10 @@ function useHomeSearchState() {
       setUrl({ hide: next.size ? Array.from(next) : undefined });
     },
     showAll: () => setUrl({ hide: undefined }),
+    hideAll: (keys: string[]) => {
+      const next = new Set([...hidden, ...keys]);
+      setUrl({ hide: next.size ? Array.from(next) : undefined });
+    },
     setSearch: (v: string) => setUrl({ q: v ? v : undefined }),
     setFilter: (v: FilterKind) =>
       setUrl({ filter: v === HOME_DEFAULTS.filter ? undefined : v }),
@@ -106,7 +110,7 @@ export function HomePage() {
     view, setView,
     sort, setSort,
     density, setDensity,
-    hidden, toggleCol, showAll,
+    hidden, toggleCol, showAll, hideAll,
   } = useHomeSearchState();
 
   // All hooks must run on every render. Pull data with defaults so the
@@ -182,6 +186,7 @@ export function HomePage() {
         hidden={hidden}
         toggleCol={toggleCol}
         showAll={showAll}
+        hideAll={hideAll}
       />
 
       {sweeps.length === 0 ? (
@@ -300,6 +305,7 @@ function Toolbar({
   hidden,
   toggleCol,
   showAll,
+  hideAll,
 }: {
   search: string;
   setSearch: (s: string) => void;
@@ -317,6 +323,7 @@ function Toolbar({
   hidden: Set<string>;
   toggleCol: (k: string) => void;
   showAll: () => void;
+  hideAll: (keys: string[]) => void;
 }) {
   // Fixed column list for the sweeps table — hideable subset only (name
   // stays mandatory; spark is grouped with status).
@@ -415,6 +422,7 @@ function Toolbar({
         hidden={hidden}
         onToggleColumn={toggleCol}
         onShowAll={showAll}
+        onHideAll={hideAll}
       />
     </div>
   );

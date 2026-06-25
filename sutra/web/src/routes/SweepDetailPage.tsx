@@ -370,6 +370,14 @@ function RunsTable({
       replace: true,
       resetScroll: false,
     });
+  const hideAll = (keys: string[]) => {
+    const next = new Set([...hidden, ...keys]);
+    navUrl({
+      search: (prev) => ({ ...prev, hide: next.size ? Array.from(next) : undefined }),
+      replace: true,
+      resetScroll: false,
+    });
+  };
   const colDefs = useMemo(
     () => [
       ...paramKeys.map((p) => ({ key: `p:${p}`, label: p, group: "params" })),
@@ -551,6 +559,7 @@ function RunsTable({
             hidden={hidden}
             onToggleColumn={toggleCol}
             onShowAll={showAll}
+            onHideAll={hideAll}
           />
         </div>
       </div>

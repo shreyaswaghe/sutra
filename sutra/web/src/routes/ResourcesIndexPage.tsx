@@ -122,6 +122,10 @@ export function ResourcesIndexPage() {
     update({ hide: next.size ? Array.from(next) : undefined });
   };
   const showAll = () => update({ hide: undefined });
+  const hideAll = (keys: string[]) => {
+    const next = new Set([...hidden, ...keys]);
+    update({ hide: next.size ? Array.from(next) : undefined });
+  };
   const colDefs = [
     { key: "type", label: "type" },
     { key: "size", label: "size" },
@@ -154,6 +158,7 @@ export function ResourcesIndexPage() {
         hidden={hidden}
         onToggleColumn={toggleCol}
         onShowAll={showAll}
+        onHideAll={hideAll}
       />
       {isLoading && (
         <div className="eyebrow text-ink-fade py-12">loading resources…</div>
