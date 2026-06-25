@@ -580,7 +580,12 @@ export const api = {
     const encoded = r.headers.get("X-Code-Plot-Stdout") ?? "";
     let stdout = "";
     try {
-      stdout = encoded ? atob(encoded) : "";
+      if (encoded) {
+        // atob returns a binary string (one byte per char). UTF-8 decode
+        // through Uint8Array so the worker's `…` etc. survive the trip.
+        const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+        stdout = new TextDecoder().decode(bytes);
+      }
     } catch {
       stdout = "";
     }
