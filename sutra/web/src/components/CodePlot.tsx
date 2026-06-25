@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -118,9 +118,27 @@ export interface CodePlotProps {
    *  wide viewports, stacked on narrow), 'full' is the pop-out /edit route
    *  with a larger editor pane. */
   layout?: "card" | "full";
+  /** 'sweep' = script operates on the full df (default).
+   *  'per_run' = script operates on one run at a time; the preview shows
+   *  a chosen run, and 'Promote' attaches the rendered images as an
+   *  image observable on a sweep. */
+  scope?: "sweep" | "per_run";
+  onScopeChange?: (scope: "sweep" | "per_run") => void;
   /** Called when the user clicks Save. The parent persists to DB. */
   onSave: (source: string) => Promise<void>;
 }
+
+/** Starter snippet for per-run scope. df has ONE row; arrays are 1-stacks. */
+const STARTER_PER_RUN = `# Per-run scope. df has exactly ONE row (this run); arrays are 1-element
+# stacks. The PNG you render here becomes the run's per-run image
+# observable when you promote.
+row = df.iloc[0]
+xs = load_array("result.x_trace")[0]
+ys = load_array("result.y_trace")[0]
+ax.plot(xs, ys, lw=0.4)
+ax.set_title(f"{row.sweep_name} · {row.run_uuid[:12]}")
+ax.set_xlabel("x"); ax.set_ylabel("y")
+`;
 
 /** Default snippet for a fresh code_plot. Aims to render *something* even
  *  on an empty catalogue — the fallback path drops a "available columns"
@@ -164,9 +182,14 @@ else:
 `;
 
 export function CodePlot({
-  uuid, initialSource, sweepUuids, layout = "card", onSave,
+  uuid, initialSource, sweepUuids, layout = "card",
+  scope = "sweep", onScopeChange,
+  onSave,
 }: CodePlotProps) {
-  const [source, setSource] = useState(initialSource || STARTER_SNIPPET);
+  const [source, setSource] = useState(
+    initialSource || (scope === "per_run" ? STARTER_PER_RUN : STARTER_SNIPPET),
+  );
+  const [previewRunUuid, setPreviewRunUuid] = useState<string | null>(null);
   const [imgUrl, setImgUrl] = useState<string | null>(null);
   const [stdout, setStdout] = useState<string>("");
   const [err, setErr] = useState<CodePlotError | null>(null);
@@ -179,6 +202,14 @@ export function CodePlot({
     queryFn: () => api.codePlotSchema(uuid),
   });
   const schema = schemaQ.data ?? null;
+
+  // When scope flips to per_run (or the schema first loads), default the
+  // preview run to the first one in scope.
+  useEffect(() => {
+    if (scope !== "per_run") return;
+    if (previewRunUuid && schema?.run_uuids.includes(previewRunUuid)) return;
+    setPreviewRunUuid(schema?.run_uuids?.[0] ?? null);
+  }, [scope, schema, previewRunUuid]);
 
   // Re-build extensions whenever the schema changes so the completion
   // source captures the latest column set.
@@ -199,7 +230,11 @@ export function CodePlot({
 
   const runMutation = useMutation({
     mutationFn: () =>
-      api.renderCodePlotPreview(uuid, { source, sweep_uuids: sweepUuids }),
+      api.renderCodePlotPreview(uuid, {
+        source,
+        sweep_uuids: sweepUuids,
+        run_uuid: scope === "per_run" ? previewRunUuid : null,
+      }),
     onSuccess: ({ blob, stdout }) => {
       const url = URL.createObjectURL(blob);
       if (lastUrlRef.current) URL.revokeObjectURL(lastUrlRef.current);
@@ -265,11 +300,25 @@ export function CodePlot({
     <div className={splitClass}>
       {/* ── Editor pane (with stdout + error stacked below) ─────────── */}
       <section className="border border-rule bg-paper flex flex-col min-w-0">
-        <header className="flex items-center gap-2 px-3 py-1.5 border-b border-rule bg-paper-2/40 mono text-[10.5px] uppercase tracking-wider text-ink-soft">
+        <header className="flex items-center gap-2 px-3 py-1.5 border-b border-rule bg-paper-2/40 mono text-[10.5px] uppercase tracking-wider text-ink-soft flex-wrap">
           <span>source</span>
-          <span className="text-ink-fade/70 normal-case">
-            Python · matplotlib · seaborn
-          </span>
+          {onScopeChange ? (
+            <ScopeToggle scope={scope} onChange={onScopeChange} />
+          ) : (
+            <span className="text-ink-fade/70 normal-case">{scope === "per_run" ? "per-run" : "sweep"}</span>
+          )}
+          {scope === "per_run" && schema && schema.run_uuids.length > 0 && (
+            <select
+              value={previewRunUuid ?? ""}
+              onChange={(e) => setPreviewRunUuid(e.target.value || null)}
+              className="bg-paper border border-rule text-ink mono text-[11px] normal-case px-1 py-0.5 max-w-[180px]"
+              title="Run shown in the preview"
+            >
+              {schema.run_uuids.map((ru) => (
+                <option key={ru} value={ru}>{ru.slice(0, 18)}…</option>
+              ))}
+            </select>
+          )}
           {dirty && <span className="text-accent">●</span>}
           <button
             type="button"
@@ -299,6 +348,15 @@ export function CodePlot({
           >
             save
           </button>
+          {scope === "per_run" && schema && schema.run_uuids.length > 0 && (
+            <PromoteButton
+              uuid={uuid}
+              source={source}
+              dirty={dirty}
+              schema={schema}
+              sweepUuids={sweepUuids}
+            />
+          )}
         </header>
         <div className={cn("min-h-0 overflow-auto", editorHeight)}>
           <Suspense
@@ -391,5 +449,118 @@ export function CodePlot({
         </div>
       </section>
     </div>
+  );
+}
+
+
+// ─── Scope toggle ───────────────────────────────────────────────────────────
+
+function ScopeToggle({
+  scope, onChange,
+}: {
+  scope: "sweep" | "per_run";
+  onChange: (next: "sweep" | "per_run") => void;
+}) {
+  return (
+    <div className="inline-flex border border-rule normal-case" role="group">
+      {(["sweep", "per_run"] as const).map((s, i) => (
+        <button
+          key={s}
+          onClick={() => onChange(s)}
+          className={cn(
+            "mono text-[10.5px] px-1.5 h-[20px] leading-none",
+            i > 0 && "border-l border-rule",
+            scope === s
+              ? "bg-paper-2 text-ink"
+              : "text-ink-fade hover:text-ink",
+          )}
+          title={s === "per_run"
+            ? "Script renders ONE figure per run; promote to attach as an image observable"
+            : "Script renders ONE figure across all runs in scope"}
+        >
+          {s === "per_run" ? "per-run" : "sweep"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+
+// ─── Promote button ─────────────────────────────────────────────────────────
+
+function PromoteButton({
+  uuid, source, dirty, schema, sweepUuids,
+}: {
+  uuid: string;
+  source: string;
+  dirty: boolean;
+  schema: {
+    run_uuids: string[];
+    sweep_uuid_by_run: Record<string, string>;
+  };
+  sweepUuids: string[] | null;
+}) {
+  const qc = useQueryClient();
+  // Promote attaches to a single sweep. Pick the first sweep visible in
+  // scope (the typical per-run case is single-sweep curation).
+  const targetSweep = useMemo(() => {
+    if (sweepUuids && sweepUuids.length === 1) return sweepUuids[0];
+    // From schema's sweep_uuid_by_run pick the first unique sweep.
+    const set = new Set(Object.values(schema.sweep_uuid_by_run));
+    return [...set][0] ?? null;
+  }, [sweepUuids, schema]);
+  const [busy, setBusy] = useState(false);
+
+  const onClick = async () => {
+    if (!targetSweep) {
+      window.alert("Pick a single sweep in the scope before promoting.");
+      return;
+    }
+    if (dirty &&
+        !window.confirm("Unsaved edits — promote uses the LAST SAVED source. Continue anyway?")) {
+      return;
+    }
+    const name = window.prompt(
+      "Name the per-run image observable:",
+      "result.attractor",
+    );
+    if (!name) return;
+    setBusy(true);
+    try {
+      const result = await api.promoteCodePlot(uuid, {
+        sweep_uuid: targetSweep,
+        observable_name: name,
+        description: "Promoted from per-run code_plot",
+      });
+      window.alert(
+        `Promoted to ${result.observable_name} — `
+        + `${result.rendered} rendered, ${result.failed} failed.`,
+      );
+      qc.invalidateQueries({ queryKey: ["sweep"] });
+    } catch (e) {
+      window.alert(`Promote failed: ${e}`);
+    } finally {
+      setBusy(false);
+    }
+    // Suppress lint on unused source — kept in scope so future refactors
+    // can show a confirmation diff.
+    void source;
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy || !targetSweep}
+      className={cn(
+        "mono text-[10.5px] uppercase tracking-wider border border-accent px-2 h-6 leading-none transition-colors",
+        busy || !targetSweep
+          ? "text-ink-fade border-rule cursor-not-allowed"
+          : "text-accent hover:bg-accent hover:text-paper",
+      )}
+      title="Render the script for every run in scope and attach as an image observable"
+    >
+      {busy ? "promoting…" : "promote ↗"}
+    </button>
   );
 }

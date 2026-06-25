@@ -529,7 +529,22 @@ export const api = {
       df_columns:        string[];
       array_observables: string[];
       n_runs:            number;
+      run_uuids:         string[];
+      sweep_uuid_by_run: Record<string, string>;
     }>(`/api/named-plots/${uuid}/schema`),
+
+  promoteCodePlot: (uuid: string,
+    body: { sweep_uuid: string; observable_name: string; description?: string }) =>
+    jsonFetch<{
+      observable_uuid: string;
+      observable_name: string;
+      rendered:        number;
+      failed:          number;
+      failures:        { run_uuid: string; message: string }[];
+    }>(`/api/named-plots/${uuid}/promote-to-observable`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 
   /** Preview render for a code_plot. Returns {blob, stdout} so the caller
    * can show both the PNG and any print() output. Throws a CodePlotError-
@@ -541,6 +556,7 @@ export const api = {
       sweep_uuids?: string[] | null;
       figsize?: [number, number];
       dpi?: number;
+      run_uuid?: string | null;
     },
   ): Promise<{ blob: Blob; stdout: string }> => {
     const r = await fetch(`/api/named-plots/${uuid}/render-preview`, {

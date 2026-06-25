@@ -1350,9 +1350,22 @@ class RenderPreviewRequest(BaseModel):
     sweep_uuids:  list[str] | None = None
     figsize:      tuple[float, float] = (6.0, 4.0)
     dpi:          int = 140
+    # Per-run scope: when set, the payload is narrowed to just this run.
+    # The script sees a one-row df + one-element array stacks.
+    run_uuid:     str | None = None
 
 
-def _code_plot_payload(*, sweep_uuids: list[str] | None) -> dict:
+class PromoteToObservableRequest(BaseModel):
+    sweep_uuid:      str
+    observable_name: str          # e.g. "result.bifurcation_diagram"
+    description:     str | None = None
+
+
+def _code_plot_payload(
+    *,
+    sweep_uuids: list[str] | None,
+    run_uuid: str | None = None,
+) -> dict:
     """Resolve the runs/arrays a code_plot will see, return the payload the
     worker needs. Pure data — no matplotlib touched here."""
     if _catalogue_id is None:
@@ -1396,6 +1409,9 @@ def _code_plot_payload(*, sweep_uuids: list[str] | None) -> dict:
             run    = _store.get_run(run_id)
             if run is None:
                 continue
+            # Per-run scope: drop every record that doesn't match the focal run.
+            if run_uuid is not None and run.uuid != run_uuid:
+                continue
             status_pairs.append((run_id, run.status.value))
 
             df_records.append({
@@ -1433,16 +1449,19 @@ def _code_plot_log_path() -> "Path":
 def _do_render(
     *, plot_uuid: str, source: str, sweep_uuids: list[str] | None,
     figsize: tuple[float, float], dpi: int,
+    run_uuid: str | None = None,
 ):
     """Shared render path: payload → cache → worker → audit log → Response.
 
+    `run_uuid` narrows the payload to a single run (per-run scope). The
+    cache key encodes it so per-run and sweep-scope renders don't collide.
     Returns a Response whose body is PNG bytes and whose X-Code-Plot-Stdout
     header carries the captured stdout (base64 to escape newlines)."""
     import base64
     import time as _t
     from fastapi.responses import Response
 
-    payload = _code_plot_payload(sweep_uuids=sweep_uuids)
+    payload = _code_plot_payload(sweep_uuids=sweep_uuids, run_uuid=run_uuid)
     key = plot_exec.cache_key(
         script=source, sweep_uuids=sweep_uuids,
         status_signature=payload["status_signature"],
@@ -1501,12 +1520,22 @@ def code_plot_schema(uuid: str):
     payload = _code_plot_payload(sweep_uuids=sweep_uuids)
 
     df_cols: set[str] = set()
+    run_uuids: list[str] = []
+    sweep_uuid_by_run: dict[str, str] = {}
     for rec in payload["df_records"]:
         df_cols.update(rec.keys())
+        ru = rec.get("run_uuid")
+        if ru:
+            run_uuids.append(ru)
+            if rec.get("sweep_uuid"):
+                sweep_uuid_by_run[ru] = rec["sweep_uuid"]
     return {
         "df_columns": sorted(df_cols),
         "array_observables": sorted(payload["array_keys_by_obs"]),
         "n_runs": len(payload["df_records"]),
+        # Per-run scope uses these for the preview-run picker + promote.
+        "run_uuids": run_uuids,
+        "sweep_uuid_by_run": sweep_uuid_by_run,
     }
 
 
@@ -1531,7 +1560,8 @@ def render_named_plot(uuid: str):
 @router.post("/named-plots/{uuid}/render-preview")
 def render_named_plot_preview(uuid: str, req: RenderPreviewRequest):
     """Render an unsaved edit — same engine, same cache. Lets the editor
-    show output before the user commits the new source."""
+    show output before the user commits the new source. Per-run scope:
+    set `run_uuid` to focus the payload on a single run."""
     plot = _store.get_named_plot(uuid)
     if plot is None:
         raise HTTPException(404, "Named plot not found")
@@ -1541,7 +1571,84 @@ def render_named_plot_preview(uuid: str, req: RenderPreviewRequest):
         sweep_uuids=req.sweep_uuids,
         figsize=tuple(req.figsize),
         dpi=req.dpi,
+        run_uuid=req.run_uuid,
     )
+
+
+@router.post("/named-plots/{uuid}/promote-to-observable")
+def promote_code_plot_to_observable(uuid: str, req: PromoteToObservableRequest):
+    """Turn a per-run code_plot into an image observable on a sweep.
+
+    Iterates over every run in the sweep, renders the script for each one,
+    and records the resulting PNG as an observable value. The image
+    observable is declared sweep-local at version 1; future runs of this
+    sweep can pick it up by re-promoting after they finish."""
+    plot = _store.get_named_plot(uuid)
+    if plot is None:
+        raise HTTPException(404, "Named plot not found")
+    config = json.loads(plot.config_json) if plot.config_json else {}
+    if config.get("plot_type") != "code_plot":
+        raise HTTPException(400, "Plot is not a code_plot")
+    source = config.get("source") or ""
+    if not source.strip():
+        raise HTTPException(400, "code_plot source is empty")
+    sweep = _resolve_sweep(req.sweep_uuid)
+
+    # Declare the image observable (sweep-local). If it already exists at
+    # the same name, the SDK no-ops; we just re-record values below.
+    obs = _store.get_observable_by_name(sweep.id, req.observable_name)
+    if obs is None:
+        obs = _store.create_observable(
+            catalogue_id=sweep.catalogue_id,
+            sweep_id=sweep.id,
+            name=req.observable_name,
+            stage="result",
+            dtype="image",
+            unit=None,
+            description=req.description,
+        )
+
+    figsize = tuple(config.get("figsize") or (6.0, 4.0))
+    dpi     = int(config.get("dpi") or 140)
+
+    rendered = 0
+    failures: list[dict] = []
+    for run in _store.list_runs(sweep.id):
+        payload = _code_plot_payload(
+            sweep_uuids=[sweep.uuid], run_uuid=run.uuid,
+        )
+        try:
+            png, _stdout = plot_exec.render_code_plot(
+                script=source,
+                df_records=payload["df_records"],
+                array_keys_by_obs=payload["array_keys_by_obs"],
+                array_store_path=str(_array_store.h5_path) if _array_store else "",
+                figsize=figsize, dpi=dpi,
+            )
+        except plot_exec.CodePlotError as e:
+            failures.append({"run_uuid": run.uuid, "message": e.message})
+            continue
+
+        # Persist as a resource + record the observable value pointing at it.
+        fhash, rel_path, file_size = _resource_store.store_bytes(png)
+        res = _store.create_resource(
+            run_id=run.id, name=f"{req.observable_name}.png",
+            resource_type="_observable_image",
+            file_hash=fhash, rel_path=rel_path, file_size=file_size,
+            mime_type="image/png",
+            metadata={"observable": req.observable_name,
+                      "promoted_from": plot.uuid},
+        )
+        _store.record_value(run.id, obs.id, None, None, resource_id=res.id)
+        rendered += 1
+
+    return {
+        "observable_uuid": obs.uuid,
+        "observable_name": obs.name,
+        "rendered":        rendered,
+        "failed":          len(failures),
+        "failures":        failures[:5],
+    }
 
 
 # ── Chat sessions ─────────────────────────────────────────────────────────

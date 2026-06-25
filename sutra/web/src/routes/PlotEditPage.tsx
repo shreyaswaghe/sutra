@@ -66,6 +66,15 @@ export function PlotEditPage() {
           initialSource={(data.config as { source?: string }).source ?? ""}
           sweepUuids={data.sweep_uuids ?? null}
           layout="full"
+          scope={(data.config as { scope?: "sweep" | "per_run" }).scope ?? "sweep"}
+          onScopeChange={async (nextScope) => {
+            const nextConfig = {
+              ...(data.config as Record<string, unknown>),
+              scope: nextScope,
+            };
+            await api.updateNamedPlot(plotId, { config: nextConfig });
+            qc.invalidateQueries({ queryKey: ["named-plots", plotId] });
+          }}
           onSave={async (source) => {
             const nextConfig = {
               ...(data.config as Record<string, unknown>),
