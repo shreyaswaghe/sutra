@@ -248,6 +248,10 @@ def _enrich_lineage_edge(edge, *, direction: str):
         other_kind = edge.child_kind.value if hasattr(edge.child_kind, "value") else edge.child_kind
         other_id = edge.child_id
     uuid, name = _lookup_artifact(other_kind, other_id)
+    other_path = None
+    if other_kind == "resource":
+        res = _store.get_resource(other_id)
+        other_path = _resource_path(res) if res else None
     return {
         # Raw edge fields kept verbatim so the existing TS interface still
         # validates; the UI can pivot to the enriched fields gradually.
@@ -265,6 +269,9 @@ def _enrich_lineage_edge(edge, *, direction: str):
         "other_kind": other_kind,
         "other_uuid": uuid,
         "other_name": name,
+        # Resource-only — lets the ResourceLink context menu offer
+        # 'Copy filesystem path' when the lineage edge points at a resource.
+        "other_path": other_path,
     }
 
 
@@ -1091,7 +1098,16 @@ def lineage_walk(
     edges = []
     for e in raw_edges:
         node_uuid, node_name = _lookup_artifact(e["kind"], e["id"])
-        edges.append({**e, "uuid": node_uuid, "display_name": node_name or e.get("name")})
+        path = None
+        if e["kind"] == "resource":
+            res = _store.get_resource(e["id"])
+            path = _resource_path(res) if res else None
+        edges.append({
+            **e,
+            "uuid": node_uuid,
+            "display_name": node_name or e.get("name"),
+            "path": path,
+        })
     return {
         "kind": kind,
         "id": artifact_id,

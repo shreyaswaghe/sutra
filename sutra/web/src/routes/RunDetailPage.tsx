@@ -681,6 +681,8 @@ interface LineageRow {
   otherName: string;
   /** Optional inline detail — e.g. a scalar value, a unit, a resource size. */
   detail: string | null;
+  /** Resource-only: absolute path so ResourceLink can offer "Copy path". */
+  otherPath?: string | null;
 }
 
 function LineagePanel({
@@ -707,6 +709,7 @@ function LineagePanel({
     otherKind: e.other_kind,
     otherUuid: e.other_uuid,
     otherName: e.other_name ?? `${e.other_kind}#${e.parent_id}`,
+    otherPath: e.other_path,
     detail: e.name,
   }));
   const downstreamRows: LineageRow[] = [
@@ -717,6 +720,7 @@ function LineagePanel({
       otherKind: e.other_kind,
       otherUuid: e.other_uuid,
       otherName: e.other_name ?? `${e.other_kind}#${e.child_id}`,
+      otherPath: e.other_path,
       detail: e.name,
     })),
     // Synthetic rows for observable values: each scalar / array / image the
@@ -856,7 +860,7 @@ function LineageWalkRow({ edge }: { edge: LineageEdge }) {
     edge.uuid && edge.kind === "run" ? (
       <RunLink uuid={edge.uuid}>{inner}</RunLink>
     ) : edge.uuid && edge.kind === "resource" ? (
-      <ResourceLink uuid={edge.uuid}>{inner}</ResourceLink>
+      <ResourceLink uuid={edge.uuid} path={edge.path}>{inner}</ResourceLink>
     ) : edge.uuid && edge.kind === "named_plot" ? (
       <PlotLink uuid={edge.uuid}>{inner}</PlotLink>
     ) : (
@@ -963,7 +967,7 @@ function LineageRowItem({ row }: { row: LineageRow }) {
     ) : row.otherUuid && row.otherKind === "run" ? (
       <RunLink uuid={row.otherUuid}>{inner}</RunLink>
     ) : row.otherUuid && row.otherKind === "resource" ? (
-      <ResourceLink uuid={row.otherUuid}>{inner}</ResourceLink>
+      <ResourceLink uuid={row.otherUuid} path={row.otherPath}>{inner}</ResourceLink>
     ) : (
       inner
     );

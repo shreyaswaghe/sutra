@@ -334,7 +334,7 @@ function EdgeRow({ edge }: { edge: ArtifactEdgeRow }) {
     ) : edge.other_uuid && edge.other_kind === "named_plot" ? (
       <PlotLink uuid={edge.other_uuid}>{inner}</PlotLink>
     ) : edge.other_uuid && edge.other_kind === "resource" ? (
-      <ResourceLink uuid={edge.other_uuid}>{inner}</ResourceLink>
+      <ResourceLink uuid={edge.other_uuid} path={edge.other_path}>{inner}</ResourceLink>
     ) : (
       inner
     );

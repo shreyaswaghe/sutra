@@ -130,6 +130,9 @@ export interface LineageEdge {
   /** Pre-resolved label: artifact's own name when available, else edge.name. */
   display_name: string | null;
   role: string | null;
+  /** Resource-only: absolute filesystem path. Lets ResourceLink offer
+   *  'Copy filesystem path' from lineage rows. */
+  path?: string | null;
 }
 
 export interface LineageWalk {
@@ -336,6 +339,9 @@ export interface ArtifactEdgeRow {
   other_kind: ArtifactKind;
   other_uuid: string | null;
   other_name: string | null;
+  /** Resource-only: absolute filesystem path of the other side. Enables
+   *  'Copy filesystem path' on lineage-edge ResourceLink right-clicks. */
+  other_path?: string | null;
 }
 
 export interface RunNav {
