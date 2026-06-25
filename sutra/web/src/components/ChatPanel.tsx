@@ -1,10 +1,11 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient, useQuery } from "@tanstack/react-query";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
+import { api } from "@/lib/api";
 import { streamChat, type UiAction } from "@/lib/chatStream";
 import { broadcastInvalidate } from "@/lib/broadcast";
 import { MentionPopup, type MentionCandidate } from "@/components/MentionPopup";
@@ -56,17 +57,24 @@ export function ChatPanel({
 
   // Live transient chat persists in localStorage so reloads / hard navs /
   // new tabs don't lose the conversation. BroadcastChannel keeps multiple
-  // tabs in sync — pull updates from the same key whenever another tab
-  // writes. Named/bookmarked sessions (DB-backed) are a separate surface.
-  const [msgs, setMsgs] = useState<Msg[]>(() => loadStoredMsgs());
+  // tabs in sync. A *saved session* is the same shape but DB-backed —
+  // `sessionUuid` (when set) ties the local msgs to a row that auto-saves
+  // back via a debounced PATCH.
+  const initial = useMemo(loadStoredState, []);
+  const [msgs, setMsgs] = useState<Msg[]>(initial.msgs);
+  const [sessionUuid, setSessionUuid] = useState<string | null>(initial.sessionUuid);
+  const [sessionName, setSessionName] = useState<string | null>(initial.sessionName);
   useEffect(() => {
-    saveStoredMsgs(msgs);
-    chatChannel()?.postMessage({ type: "chat:update", msgs });
-  }, [msgs]);
+    saveStoredState({ msgs, sessionUuid, sessionName });
+    chatChannel()?.postMessage({ type: "chat:update", msgs, sessionUuid, sessionName });
+  }, [msgs, sessionUuid, sessionName]);
   useEffect(() => {
     const ch = chatChannel();
     if (!ch) return;
-    const onMsg = (e: MessageEvent<{ type: string; msgs: Msg[] }>) => {
+    const onMsg = (e: MessageEvent<{
+      type: string; msgs: Msg[];
+      sessionUuid?: string | null; sessionName?: string | null;
+    }>) => {
       if (e.data?.type !== "chat:update") return;
       // Light dedup: only adopt if the incoming list differs structurally.
       setMsgs((prev) =>
@@ -75,10 +83,27 @@ export function ChatPanel({
           ? prev
           : e.data.msgs,
       );
+      if (e.data.sessionUuid !== undefined) setSessionUuid(e.data.sessionUuid ?? null);
+      if (e.data.sessionName !== undefined) setSessionName(e.data.sessionName ?? null);
     };
     ch.addEventListener("message", onMsg);
     return () => ch.removeEventListener("message", onMsg);
   }, []);
+
+  // Debounced auto-save: when the panel is bound to a saved session and
+  // msgs change, push the new transcript to the server after a short
+  // idle. Skip while streaming so we don't thrash the API token-by-token.
+  const saveTimer = useRef<number | null>(null);
+  useEffect(() => {
+    if (!sessionUuid) return;
+    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      api.updateChatSession(sessionUuid, { messages: msgs }).catch(() => {});
+    }, 1500);
+    return () => {
+      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+    };
+  }, [msgs, sessionUuid]);
 
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
@@ -342,6 +367,79 @@ export function ChatPanel({
     abortRef.current?.abort();
   }, []);
 
+  // ── session management ───────────────────────────────────────────────
+  const sessionsQuery = useQuery({
+    queryKey: ["chat-sessions"] as const,
+    queryFn:  () => api.listChatSessions(),
+    staleTime: 30_000,
+  });
+
+  const refreshSessions = useCallback(() => {
+    qc.invalidateQueries({ queryKey: ["chat-sessions"] });
+  }, [qc]);
+
+  const newChat = useCallback(() => {
+    if (msgs.length > 0 && !window.confirm("Start a new chat? Unsaved messages will be lost.")) return;
+    setMsgs([]);
+    setSessionUuid(null);
+    setSessionName(null);
+  }, [msgs.length]);
+
+  const saveAs = useCallback(async () => {
+    const name = window.prompt("Name this session:", sessionName ?? "Untitled");
+    if (!name) return;
+    try {
+      const created = await api.createChatSession({ name, messages: msgs });
+      setSessionUuid(created.uuid);
+      setSessionName(created.name);
+      refreshSessions();
+    } catch (e) {
+      window.alert(`Could not save session: ${e}`);
+    }
+  }, [msgs, sessionName, refreshSessions]);
+
+  const renameSession = useCallback(async () => {
+    if (!sessionUuid) return;
+    const next = window.prompt("Rename session:", sessionName ?? "");
+    if (!next || next === sessionName) return;
+    try {
+      await api.updateChatSession(sessionUuid, { name: next });
+      setSessionName(next);
+      refreshSessions();
+    } catch (e) {
+      window.alert(`Rename failed: ${e}`);
+    }
+  }, [sessionUuid, sessionName, refreshSessions]);
+
+  const deleteSession = useCallback(async () => {
+    if (!sessionUuid) return;
+    if (!window.confirm(`Delete session "${sessionName ?? sessionUuid}"?`)) return;
+    try {
+      await api.deleteChatSession(sessionUuid);
+      setSessionUuid(null);
+      setSessionName(null);
+      setMsgs([]);
+      refreshSessions();
+    } catch (e) {
+      window.alert(`Delete failed: ${e}`);
+    }
+  }, [sessionUuid, sessionName, refreshSessions]);
+
+  const loadSession = useCallback(async (uuid: string) => {
+    if (msgs.length > 0 && !sessionUuid &&
+        !window.confirm("Load another session? Unsaved messages will be lost.")) return;
+    try {
+      const sess = await api.getChatSession(uuid);
+      setMsgs(sess.messages as Msg[]);
+      setSessionUuid(sess.uuid);
+      setSessionName(sess.name);
+    } catch (e) {
+      window.alert(`Load failed: ${e}`);
+    }
+  }, [msgs.length, sessionUuid]);
+
+  const [menuOpen, setMenuOpen] = useState(false);
+
   // Undo: replay the saved undo descriptor through /api/llm/tool, then mark
   // the originating effect as undone in the transcript.
   const undoEffect = useCallback(
@@ -392,27 +490,52 @@ export function ChatPanel({
 
   return (
     <aside className="fixed inset-y-0 right-0 z-40 w-[420px] bg-paper border-l border-rule flex flex-col shadow-xl">
-      <header className="flex items-center gap-2 px-4 py-2 border-b border-rule">
+      <header className="flex items-center gap-2 px-4 py-2 border-b border-rule relative">
         <h2 className="serif text-[14px] font-semibold text-ink">Assistant</h2>
-        {ctx.sweepUuid && (
+        {sessionName && (
+          <span
+            className="mono text-[11px] text-accent tabular truncate max-w-[120px]"
+            title={`Session: ${sessionName}`}
+          >
+            · {sessionName}
+          </span>
+        )}
+        {!sessionName && ctx.sweepUuid && (
           <span className="mono text-[10px] uppercase tracking-wider text-ink-fade">
             sweep · {ctx.sweepUuid.slice(7, 15)}
           </span>
         )}
-        {ctx.runUuid && (
+        {!sessionName && ctx.runUuid && (
           <span className="mono text-[10px] uppercase tracking-wider text-ink-fade">
             run · {ctx.runUuid.slice(4, 12)}
           </span>
         )}
         <button
           type="button"
-          onClick={() => setMsgs([])}
-          disabled={msgs.length === 0 || pending}
-          className="ml-auto mono text-[10.5px] uppercase tracking-wider text-ink-fade hover:text-ink disabled:opacity-40 disabled:cursor-not-allowed"
-          title="Clear the conversation"
+          onClick={() => setMenuOpen((v) => !v)}
+          className="ml-auto mono text-[10.5px] uppercase tracking-wider text-ink-soft hover:text-ink"
+          title="Sessions"
         >
-          clear
+          sessions ▾
         </button>
+        {menuOpen && (
+          <SessionMenu
+            sessions={sessionsQuery.data ?? []}
+            currentUuid={sessionUuid}
+            onNew={() => { setMenuOpen(false); newChat(); }}
+            onSaveAs={() => { setMenuOpen(false); saveAs(); }}
+            onRename={() => { setMenuOpen(false); renameSession(); }}
+            onDelete={() => { setMenuOpen(false); deleteSession(); }}
+            onLoad={(uuid) => { setMenuOpen(false); loadSession(uuid); }}
+            onTogglePinned={async (s) => {
+              try {
+                await api.updateChatSession(s.uuid, { pinned: !s.pinned });
+                refreshSessions();
+              } catch {}
+            }}
+            onClose={() => setMenuOpen(false)}
+          />
+        )}
         <button
           type="button"
           onClick={onClose}
@@ -767,26 +890,178 @@ function inlinePlotThumbs(content: string): React.ReactNode[] {
   return out;
 }
 
+// ─── Session menu (header dropdown) ─────────────────────────────────────────
+
+interface SessionRow {
+  uuid: string;
+  name: string;
+  pinned: boolean;
+  updated_at: string | null;
+}
+
+function SessionMenu({
+  sessions,
+  currentUuid,
+  onNew,
+  onSaveAs,
+  onRename,
+  onDelete,
+  onLoad,
+  onTogglePinned,
+  onClose,
+}: {
+  sessions: SessionRow[];
+  currentUuid: string | null;
+  onNew: () => void;
+  onSaveAs: () => void;
+  onRename: () => void;
+  onDelete: () => void;
+  onLoad: (uuid: string) => void;
+  onTogglePinned: (s: SessionRow) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [onClose]);
+
+  return (
+    <div
+      ref={ref}
+      className="absolute right-4 top-[42px] z-40 bg-paper border border-rule shadow-xl w-[280px] max-h-[400px] flex flex-col"
+    >
+      <div className="flex border-b border-rule">
+        <MenuButton onClick={onNew} title="Start fresh">+ new</MenuButton>
+        <MenuButton onClick={onSaveAs} title="Snapshot current chat to the DB">
+          {currentUuid ? "save as…" : "save"}
+        </MenuButton>
+        {currentUuid && (
+          <>
+            <MenuButton onClick={onRename}>rename</MenuButton>
+            <MenuButton onClick={onDelete} danger>delete</MenuButton>
+          </>
+        )}
+      </div>
+      <div className="overflow-y-auto flex-1 py-0.5">
+        {sessions.length === 0 && (
+          <div className="px-3 py-3 mono text-[11px] text-ink-fade italic">
+            no saved sessions yet
+          </div>
+        )}
+        {sessions.map((s) => {
+          const active = s.uuid === currentUuid;
+          return (
+            <div
+              key={s.uuid}
+              className={cn(
+                "flex items-center gap-2 px-3 py-1.5 transition-colors",
+                active ? "bg-paper-2 text-ink" : "text-ink hover:bg-paper-2/60",
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => onTogglePinned(s)}
+                title={s.pinned ? "Un-pin" : "Pin to top"}
+                className={cn(
+                  "mono text-[12px] leading-none",
+                  s.pinned ? "text-accent" : "text-ink-fade hover:text-ink",
+                )}
+              >
+                {s.pinned ? "★" : "☆"}
+              </button>
+              <button
+                type="button"
+                onClick={() => onLoad(s.uuid)}
+                className="flex-1 text-left text-[12px] truncate"
+                title={`${s.name} (${s.uuid})`}
+              >
+                {s.name}
+              </button>
+              {active && (
+                <span className="mono text-[9px] uppercase tracking-wider text-accent">
+                  open
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function MenuButton({
+  children,
+  onClick,
+  title,
+  danger,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  title?: string;
+  danger?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      className={cn(
+        "flex-1 px-2 py-1.5 mono text-[10.5px] uppercase tracking-wider transition-colors",
+        "border-r border-rule last:border-r-0",
+        danger
+          ? "text-accent hover:bg-accent hover:text-paper"
+          : "text-ink-soft hover:bg-paper-2 hover:text-ink",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 // ─── Chat persistence ───────────────────────────────────────────────────────
 // localStorage backs the live transient chat. One key for the current
 // conversation — DB-backed bookmarked sessions are a separate feature.
 
 const CHAT_STORE_KEY = "sutra:chat:current";
 
-function loadStoredMsgs(): Msg[] {
+interface StoredChatState {
+  msgs: Msg[];
+  sessionUuid: string | null;
+  sessionName: string | null;
+}
+
+function loadStoredState(): StoredChatState {
   try {
     const raw = localStorage.getItem(CHAT_STORE_KEY);
-    if (!raw) return [];
+    if (!raw) return { msgs: [], sessionUuid: null, sessionName: null };
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    // Backward compat: old key stored just the messages array.
+    if (Array.isArray(parsed)) {
+      return { msgs: parsed, sessionUuid: null, sessionName: null };
+    }
+    return {
+      msgs:        Array.isArray(parsed.msgs) ? parsed.msgs : [],
+      sessionUuid: typeof parsed.sessionUuid === "string" ? parsed.sessionUuid : null,
+      sessionName: typeof parsed.sessionName === "string" ? parsed.sessionName : null,
+    };
   } catch {
-    return [];
+    return { msgs: [], sessionUuid: null, sessionName: null };
   }
 }
 
-function saveStoredMsgs(msgs: Msg[]): void {
+function saveStoredState(s: StoredChatState): void {
   try {
-    localStorage.setItem(CHAT_STORE_KEY, JSON.stringify(msgs));
+    localStorage.setItem(CHAT_STORE_KEY, JSON.stringify(s));
   } catch {
     // QuotaExceededError, etc. — best-effort.
   }

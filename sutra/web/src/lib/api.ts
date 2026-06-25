@@ -143,6 +143,15 @@ export interface LineageWalk {
   edges: LineageEdge[];
 }
 
+export interface ChatSession {
+  uuid: string;
+  name: string;
+  messages: unknown[];          // the panel knows the shape
+  pinned: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
 export interface StaleArtifact {
   kind: "run" | "observable_value" | "named_plot";
   id: number;
@@ -493,6 +502,27 @@ export const api = {
       sublabel: string;
     }[]>(`/api/mentions?${params.toString()}`);
   },
+
+  // ── Chat sessions ────────────────────────────────────────────────────
+  listChatSessions: () =>
+    jsonFetch<ChatSession[]>("/api/chat-sessions"),
+  createChatSession: (body: { name: string; messages: unknown[] }) =>
+    jsonFetch<ChatSession>("/api/chat-sessions", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getChatSession: (uuid: string) =>
+    jsonFetch<ChatSession>(`/api/chat-sessions/${uuid}`),
+  updateChatSession: (uuid: string,
+    patch: { name?: string; messages?: unknown[]; pinned?: boolean }) =>
+    jsonFetch<ChatSession>(`/api/chat-sessions/${uuid}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteChatSession: (uuid: string) =>
+    jsonFetch<{ ok: boolean }>(`/api/chat-sessions/${uuid}`, {
+      method: "DELETE",
+    }),
 
   codePlotSchema: (uuid: string) =>
     jsonFetch<{

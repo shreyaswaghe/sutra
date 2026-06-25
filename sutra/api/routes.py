@@ -1543,6 +1543,79 @@ def render_named_plot_preview(uuid: str, req: RenderPreviewRequest):
     )
 
 
+# ── Chat sessions ─────────────────────────────────────────────────────────
+
+class ChatSessionCreate(BaseModel):
+    name:     str
+    messages: list[dict]               # arbitrary frontend shape; stored as JSON
+
+
+class ChatSessionPatch(BaseModel):
+    name:     str | None = None
+    messages: list[dict] | None = None
+    pinned:   bool | None = None
+
+
+def _serialize_session(row) -> dict:
+    return {
+        "uuid":       row.uuid,
+        "name":       row.name,
+        "messages":   json.loads(row.messages_json) if row.messages_json else [],
+        "pinned":     bool(row.pinned),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+@router.get("/chat-sessions")
+def list_chat_sessions_route():
+    if _catalogue_id is None:
+        raise HTTPException(404, "No catalogue bound")
+    return [_serialize_session(s) for s in _store.list_chat_sessions(_catalogue_id)]
+
+
+@router.post("/chat-sessions")
+def create_chat_session_route(req: ChatSessionCreate):
+    if _catalogue_id is None:
+        raise HTTPException(404, "No catalogue bound")
+    row = _store.create_chat_session(
+        catalogue_id=_catalogue_id,
+        name=req.name,
+        messages_json=json.dumps(req.messages),
+    )
+    return _serialize_session(row)
+
+
+@router.get("/chat-sessions/{uuid}")
+def get_chat_session_route(uuid: str):
+    row = _store.get_chat_session(uuid)
+    if row is None:
+        raise HTTPException(404, "Chat session not found")
+    return _serialize_session(row)
+
+
+@router.patch("/chat-sessions/{uuid}")
+def update_chat_session_route(uuid: str, req: ChatSessionPatch):
+    row = _store.update_chat_session(
+        uuid,
+        name=req.name,
+        messages_json=json.dumps(req.messages) if req.messages is not None else None,
+        pinned=req.pinned,
+    )
+    if row is None:
+        raise HTTPException(404, "Chat session not found")
+    return _serialize_session(row)
+
+
+@router.delete("/chat-sessions/{uuid}")
+def delete_chat_session_route(uuid: str):
+    row = _store.get_chat_session(uuid)
+    if row is None:
+        raise HTTPException(404, "Chat session not found")
+    _store.delete_chat_session(uuid)
+    return {"ok": True}
+
+
 # ── SSE event stream ──────────────────────────────────────────────────────
 
 @router.get("/llm/config")

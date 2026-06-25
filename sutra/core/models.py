@@ -54,6 +54,10 @@ def _new_study_uuid() -> str:
     return _new_uuid("study")
 
 
+def _new_chat_session_uuid() -> str:
+    return _new_uuid("chat")
+
+
 from sqlalchemy import JSON, Column, Index, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
@@ -253,3 +257,19 @@ class SweepStudy(SQLModel, table=True):
     sweep_id: int = Field(foreign_key="sweep.id", primary_key=True)
     sort_order: int = Field(default=0)
     added_at: datetime = Field(default_factory=_utcnow)
+
+
+class ChatSession(SQLModel, table=True):
+    """A saved LLM-chat session. The 'scratch' live conversation lives in
+    localStorage in the browser; users explicitly save sessions here to
+    bookmark them. messages_json stores the full transcript shape the
+    frontend uses, including ToolEffect cards."""
+    __tablename__ = "chat_session"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    uuid: str = Field(default_factory=_new_chat_session_uuid, index=True)
+    catalogue_id: int = Field(foreign_key="catalogue.id", index=True)
+    name: str
+    messages_json: str
+    pinned: bool = Field(default=False)
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime = Field(default_factory=_utcnow)

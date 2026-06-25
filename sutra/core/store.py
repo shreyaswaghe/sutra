@@ -16,6 +16,7 @@ from .models import (
     ArtifactEdge,
     ArtifactKind,
     Catalogue,
+    ChatSession,
     EDGE_EXTRACTED_FROM,
     EDGE_PRODUCED,
     ImageSetMember,
@@ -1309,6 +1310,64 @@ class Store:
                 s.delete(sweep)
             s.commit()
         return run_ids, safe_hashes
+
+    # ── ChatSession ───────────────────────────────────────────────────────
+
+    def create_chat_session(
+        self, *, catalogue_id: int, name: str, messages_json: str,
+    ) -> ChatSession:
+        with self.session() as s:
+            row = ChatSession(
+                catalogue_id=catalogue_id, name=name,
+                messages_json=messages_json,
+            )
+            s.add(row); s.commit(); s.refresh(row)
+            return _detach(row)
+
+    def list_chat_sessions(self, catalogue_id: int) -> list[ChatSession]:
+        with self.session() as s:
+            stmt = (
+                select(ChatSession)
+                .where(ChatSession.catalogue_id == catalogue_id)
+                .order_by(ChatSession.pinned.desc(), ChatSession.updated_at.desc())
+            )
+            return [_detach(r) for r in s.exec(stmt).all()]
+
+    def get_chat_session(self, uuid: str) -> ChatSession | None:
+        with self.session() as s:
+            row = s.exec(
+                select(ChatSession).where(ChatSession.uuid == uuid)
+            ).first()
+            return _detach(row) if row else None
+
+    def update_chat_session(
+        self,
+        uuid: str,
+        *,
+        name: str | None = None,
+        messages_json: str | None = None,
+        pinned: bool | None = None,
+    ) -> ChatSession | None:
+        with self.session() as s:
+            row = s.exec(
+                select(ChatSession).where(ChatSession.uuid == uuid)
+            ).first()
+            if row is None:
+                return None
+            if name is not None:          row.name = name
+            if messages_json is not None: row.messages_json = messages_json
+            if pinned is not None:        row.pinned = pinned
+            row.updated_at = datetime.now(timezone.utc)
+            s.add(row); s.commit(); s.refresh(row)
+            return _detach(row)
+
+    def delete_chat_session(self, uuid: str) -> None:
+        with self.session() as s:
+            row = s.exec(
+                select(ChatSession).where(ChatSession.uuid == uuid)
+            ).first()
+            if row:
+                s.delete(row); s.commit()
 
 
 def _detach(obj: Any) -> Any:
