@@ -287,6 +287,123 @@ TOOL_SCHEMAS = [
             },
         },
     },
+    # ── Action tools (write side-effects + ui hints) ────────────────────────
+    {
+        "type": "function",
+        "function": {
+            "name": "create_plot",
+            "description": (
+                "Create a new named plot in the catalogue and navigate the user "
+                "to it. Use when the user asks to plot something. plot_type "
+                "'scalar' (default) is X-vs-Y across runs; 'array_overlay' is "
+                "one trace per run for an array_1d observable; 'code_plot' "
+                "drops the user into the matplotlib/seaborn editor with the "
+                "supplied source as the starter."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name":      {"type": "string", "description": "Display name."},
+                    "x":         {"type": "string", "description":
+                                  "Column key for x. 'p:<param>' for parameters, "
+                                  "'o:<scalar_obs>' for observables. Required for "
+                                  "scalar plots."},
+                    "y":         {"type": "string", "description":
+                                  "Column key for y. Same prefix conventions as x."},
+                    "kind":      {"type": "string",
+                                  "enum": ["auto", "scatter", "line", "heatmap"],
+                                  "description": "Visual kind. Default 'auto'."},
+                    "x_log":     {"type": "boolean", "description": "Default false."},
+                    "y_log":     {"type": "boolean", "description": "Default false."},
+                    "plot_type": {"type": "string",
+                                  "enum": ["scalar", "array_overlay", "code_plot"],
+                                  "description":
+                                  "scalar = X/Y, array_overlay = per-run array_1d, "
+                                  "code_plot = matplotlib script. Default 'scalar'."},
+                    "source":    {"type": "string",
+                                  "description":
+                                  "Python source. Only for plot_type='code_plot'."},
+                    "sweep_uuids": {"type": "array", "items": {"type": "string"},
+                                    "description":
+                                    "Curate to specific sweeps. Omit for 'all sweeps' (auto)."},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_plot",
+            "description": (
+                "Edit an existing named plot's config. Pass only the keys that "
+                "should change — everything else is preserved. Use to tweak axis "
+                "scales, switch the kind, change the source script, narrow the "
+                "sweep_uuids scope."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "plot_uuid": {"type": "string"},
+                    "patch":     {"type": "object",
+                                  "description":
+                                  "Subset of config keys to overwrite. e.g. "
+                                  "{x_log: true, kind: 'scatter'}."},
+                },
+                "required": ["plot_uuid", "patch"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "pin_named_plot",
+            "description": (
+                "Bookmark a named plot so it pins to the top of /plots. "
+                "Toggles — calling on an already-bookmarked plot un-pins."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"plot_uuid": {"type": "string"}},
+                "required": ["plot_uuid"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "set_filter",
+            "description": (
+                "Apply a substring filter on the sweep table the user is "
+                "currently viewing — matches uuid, status, params, scalars, "
+                "notes. Pass an empty string to clear. Does NOT mutate the "
+                "catalogue; only updates the current view's URL state."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"filter": {"type": "string"}},
+                "required": ["filter"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "select_runs",
+            "description": (
+                "Highlight a specific set of runs in the current sweep view. "
+                "Does NOT mutate the catalogue; the frontend selects the rows "
+                "and scrolls the first one into view."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_uuids": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["run_uuids"],
+            },
+        },
+    },
 ]
 
 
@@ -298,14 +415,25 @@ class ToolHandler:
         self._resource_root = resource_root
         self._catalogue_id = catalogue_id
 
-    def dispatch(self, name: str, args: dict) -> str:
+    def dispatch(self, name: str, args: dict) -> tuple[str, dict | None]:
+        """Return (text_for_LLM, ui_action_or_None).
+
+        Read-only tools (the bulk of the surface) return a str — wrapped to
+        (str, None) here. Action tools return (str, dict) directly: the dict
+        is a typed UI hint the agent forwards to the chat panel as a
+        ``ui_action`` SSE event so the frontend can navigate, invalidate
+        cached queries, or set client-side state without a full reload.
+        """
         handler = getattr(self, f"_tool_{name}", None)
         if handler is None:
-            return f"Unknown tool: {name}"
+            return f"Unknown tool: {name}", None
         try:
-            return handler(**args)
+            out = handler(**args)
         except Exception as e:
-            return f"Tool error ({name}): {e}"
+            return f"Tool error ({name}): {e}", None
+        if isinstance(out, tuple) and len(out) == 2:
+            return out
+        return out, None
 
     # ── Dataframe helpers ──────────────────────────────────────────────────
 
@@ -722,3 +850,117 @@ class ToolHandler:
             for it in items:
                 lines.append(f"  {it['uuid']}")
         return "\n".join(lines)
+
+    # ── Action tools ──────────────────────────────────────────────────────
+    # Returns (text_for_LLM, ui_action_dict). The ui_action gets forwarded
+    # to the chat panel as a typed SSE event:
+    #   navigate:    {kind: "navigate",   to: "/path"}
+    #   invalidate:  {kind: "invalidate", query_keys: [["named-plots", uuid]]}
+    #   set_filter:  {kind: "set_filter", filter: "<substring>"}
+    #   select_runs: {kind: "select_runs", run_uuids: ["run-..."]}
+    #   toast:       {kind: "toast",      level: "info"|"warn", message: "..."}
+
+    def _tool_create_plot(
+        self,
+        name: str,
+        x: str = "",
+        y: str = "",
+        kind: str = "auto",
+        x_log: bool = False,
+        y_log: bool = False,
+        plot_type: str = "scalar",
+        source: str = "",
+        sweep_uuids: list[str] | None = None,
+    ) -> tuple[str, dict]:
+        if plot_type not in ("scalar", "array_overlay", "code_plot"):
+            return f"Unknown plot_type {plot_type!r}.", {
+                "kind": "toast", "level": "warn",
+                "message": f"plot_type {plot_type!r} not recognised",
+            }
+        config: dict = {"plot_type": plot_type, "sweep_uuids": sweep_uuids}
+        if plot_type == "scalar":
+            config.update({"x": x, "y": y, "kind": kind,
+                           "xLog": x_log, "yLog": y_log, "height": "M"})
+        elif plot_type == "array_overlay":
+            config.update({"y": y, "yLog": y_log})
+        elif plot_type == "code_plot":
+            config["source"] = source
+        plot = self._store.create_named_plot(self._catalogue_id, name, config)
+        return (
+            f"Created named plot {plot.uuid!r} ({name!r}, plot_type={plot_type}).",
+            {
+                "kind": "navigate",
+                "to":   f"/plots/{plot.uuid}",
+                "label": f"Created plot: {name}",
+                "undo": {"tool": "delete_named_plot", "args": {"plot_uuid": plot.uuid}},
+            },
+        )
+
+    def _tool_update_plot(self, plot_uuid: str, patch: dict) -> tuple[str, dict]:
+        plot = self._store.get_named_plot(plot_uuid)
+        if plot is None:
+            return f"Plot {plot_uuid!r} not found.", {
+                "kind": "toast", "level": "warn",
+                "message": f"plot {plot_uuid} not found",
+            }
+        before = json.loads(plot.config_json) if plot.config_json else {}
+        after = {**before, **patch}
+        self._store.update_named_plot_config_by_id(plot.id, after)
+        changed = sorted(set(patch))
+        return (
+            f"Updated {plot.uuid}: patched {changed}.",
+            {
+                "kind": "invalidate",
+                "query_keys": [["named-plots", plot_uuid], ["named-plots"]],
+                "navigate_to": f"/plots/{plot_uuid}",
+                "label": f"Updated plot {plot.name!r}: {', '.join(changed)}",
+                "undo": {"tool": "update_plot",
+                         "args": {"plot_uuid": plot_uuid,
+                                  "patch": {k: before.get(k) for k in patch}}},
+            },
+        )
+
+    def _tool_pin_named_plot(self, plot_uuid: str) -> tuple[str, dict]:
+        plot = self._store.get_named_plot(plot_uuid)
+        if plot is None:
+            return f"Plot {plot_uuid!r} not found.", {
+                "kind": "toast", "level": "warn",
+                "message": f"plot {plot_uuid} not found",
+            }
+        updated = self._store.toggle_named_plot_bookmark(plot_uuid)
+        verb = "Pinned" if updated.bookmarked else "Un-pinned"
+        return (
+            f"{verb} {updated.uuid} ({updated.name!r}).",
+            {
+                "kind": "invalidate",
+                "query_keys": [["named-plots", plot_uuid], ["named-plots"]],
+                "label": f"{verb} plot {updated.name!r}",
+                "undo": {"tool": "pin_named_plot", "args": {"plot_uuid": plot_uuid}},
+            },
+        )
+
+    def _tool_set_filter(self, filter: str) -> tuple[str, dict]:
+        return (
+            (f"Set substring filter to {filter!r}." if filter
+             else "Cleared the substring filter."),
+            {
+                "kind": "set_filter",
+                "filter": filter,
+                "label": (f"Filtered to “{filter}”" if filter
+                          else "Cleared filter"),
+            },
+        )
+
+    def _tool_select_runs(self, run_uuids: list[str]) -> tuple[str, dict]:
+        # Don't validate that the UUIDs exist — the frontend just highlights
+        # whichever ones it finds in the current view. Bad UUIDs become a no-op.
+        return (
+            f"Selected {len(run_uuids)} run(s): {run_uuids[:5]}"
+            + ("…" if len(run_uuids) > 5 else "")
+            + ".",
+            {
+                "kind": "select_runs",
+                "run_uuids": list(run_uuids),
+                "label": f"Selected {len(run_uuids)} run(s)",
+            },
+        )

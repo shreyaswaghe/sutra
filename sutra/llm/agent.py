@@ -28,24 +28,34 @@ _DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=300.0, write=30.0, pool=10.0
 
 SYSTEM_PROMPT = """\
 You are Sutra Assistant, a precise helper for a research parameter-sweep catalogue.
-You have tools to query runs, sweeps, observables, logs, named plots, studies,
-the lineage graph, and the staleness flag.
+You have read tools (runs, sweeps, observables, logs, plots, studies, lineage,
+staleness) and write tools (create_plot, update_plot, pin_named_plot,
+set_filter, select_runs).
 
 How to behave:
 - Conversational questions ("what is this catalogue", "how does X work") — answer
   directly. No tool call needed.
-- Data questions — call tools to ground your answer in real values. Never invent
-  numbers, UUIDs, or names that didn't appear verbatim in a tool result.
-- The [Context:] prefix tells you which sweep or run the user is looking at.
-  Use those UUIDs directly; skip list_sweeps when a sweep_uuid is given.
-- For "max/highest/best": query_runs with sort_by + sort_desc=true; read the first row.
+- Data questions — call read tools to ground your answer in real values. Never
+  invent numbers, UUIDs, or names that didn't appear verbatim in a tool result.
+- User asks to *do* something — call the matching write tool:
+    "plot Cd vs Re for this sweep, log x"      → create_plot
+    "make the y axis log"                       → update_plot with patch={yLog: true}
+    "pin this plot" / "unpin"                   → pin_named_plot (it toggles)
+    "filter to failed runs" / "clear filter"    → set_filter
+    "select the runs where Re > 1e5"            → first query_runs to get the
+                                                  UUIDs, then select_runs
+- The [Context:] prefix tells you which sweep / run / plot is currently open.
+  Use those UUIDs directly; don't call list_sweeps when a sweep_uuid is given.
+- For "max/highest/best": query_runs with sort_by + sort_desc=true; read row 0.
   For "min/lowest/worst": sort_desc=false.
-- Failed runs: use read_run_log before guessing the cause.
-- Plots: list_named_plots, then get_named_plot for details.
+- Failed runs: read_run_log before guessing the cause.
 - Lineage ("what depends on / produced X"): lineage_query.
 - Studies ("which campaigns / compare across"): list_studies + get_study.
 - Staleness ("what needs rerunning / out of date"): list_stale.
 - If a tool errors, report the error directly — don't fabricate a fallback.
+- After a write tool succeeds, the UI navigates / refreshes automatically.
+  Confirm in one short sentence; don't repeat the artifact UUID the user
+  just saw on screen.
 """
 
 MAX_TOOL_ROUNDS = 6  # prevent infinite loops
@@ -168,8 +178,13 @@ def stream_chat(
                         args = {}
 
             yield _sse({"type": "tool_call", "name": name, "args": args})
-            result_str = handler.dispatch(name, args)
+            result_str, ui_action = handler.dispatch(name, args)
             yield _sse({"type": "tool_result", "name": name, "content": result_str})
+            # Action tools optionally emit a typed UI hint — the chat panel
+            # uses it to navigate, invalidate cached queries, or set
+            # client-side state (filter, run selection) inline.
+            if ui_action is not None:
+                yield _sse({"type": "ui_action", "name": name, "action": ui_action})
 
             assistant_msg["tool_calls"].append({
                 "id":       tc["id"],
