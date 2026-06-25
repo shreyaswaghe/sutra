@@ -15,6 +15,7 @@ from ..core.events import EventBus, RunEvent
 from ..core.models import RunStatus
 from ..core.resource_store import ResourceStore
 from ..core.store import Store
+from . import plot_exec
 
 router = APIRouter()
 
@@ -1323,6 +1324,168 @@ def delete_named_plot_route(uuid: str):
         raise HTTPException(404, "Named plot not found")
     _store.delete_named_plot(uuid)
     return {"ok": True}
+
+
+# ── Code plots (matplotlib/seaborn exec) ──────────────────────────────────
+
+class RenderPreviewRequest(BaseModel):
+    source:       str
+    sweep_uuids:  list[str] | None = None
+    figsize:      tuple[float, float] = (6.0, 4.0)
+    dpi:          int = 140
+
+
+def _code_plot_payload(*, sweep_uuids: list[str] | None) -> dict:
+    """Resolve the runs/arrays a code_plot will see, return the payload the
+    worker needs. Pure data — no matplotlib touched here."""
+    if _catalogue_id is None:
+        raise HTTPException(404, "No catalogue bound")
+    # Resolve scope: null → every sweep in the catalogue; list → curated.
+    sweeps = _store.list_sweeps(_catalogue_id)
+    if sweep_uuids is not None:
+        wanted = set(sweep_uuids)
+        sweeps = [s for s in sweeps if s.uuid in wanted]
+
+    df_records: list[dict] = []
+    array_keys_by_obs: dict[str, list[str | None]] = {}
+    status_pairs: list[tuple[int, str]] = []
+
+    for sw in sweeps:
+        observables = _store.list_observables(sw.id)
+        array_obs = {o.name: o for o in observables
+                     if _dtype_str(o.dtype) in ("array_1d", "array_2d", "array_3d")}
+
+        rows = _store.list_scalar_values_for_sweep(sw.id)
+        # Pull array_key per run × obs once via a single value scan.
+        run_to_array_keys: dict[int, dict[str, str | None]] = {}
+        if array_obs:
+            from ..core.models import ObservableValue, Observable
+            from sqlmodel import select, col
+            with _store.session() as s:
+                vals = s.exec(
+                    select(ObservableValue, Observable)
+                    .join(Observable, col(ObservableValue.observable_id) == col(Observable.id))
+                    .where(
+                        col(ObservableValue.run_id).in_([r["_run_id"] for r in rows]),
+                        col(Observable.name).in_(list(array_obs)),
+                        col(ObservableValue.array_key).isnot(None),
+                    )
+                ).all()
+                for v, o in vals:
+                    run_to_array_keys.setdefault(v.run_id, {})[o.name] = v.array_key
+
+        for row in rows:
+            run_id = row.pop("_run_id")
+            run    = _store.get_run(run_id)
+            if run is None:
+                continue
+            status_pairs.append((run_id, run.status.value))
+
+            df_records.append({
+                "run_uuid":     row["run_uuid"],
+                "status":       row["status"],
+                "sweep_uuid":   sw.uuid,
+                "sweep_name":   sw.name,
+                "bookmarked":   bool(run.bookmarked),
+                "is_stale":     bool(run.is_stale),
+                "started_at":   run.started_at.isoformat() if run.started_at else None,
+                "completed_at": run.completed_at.isoformat() if run.completed_at else None,
+                "notes":        run.notes,
+                **{k: v for k, v in row.items()
+                   if k not in ("run_uuid", "status")},
+            })
+
+            # array_keys aligned with df rows: append the key (or None) for
+            # each known array observable.
+            for obs_name in array_obs:
+                array_keys_by_obs.setdefault(obs_name, []).append(
+                    run_to_array_keys.get(run_id, {}).get(obs_name)
+                )
+
+    return {
+        "df_records":         df_records,
+        "array_keys_by_obs":  array_keys_by_obs,
+        "status_signature":   plot_exec.status_signature(status_pairs),
+    }
+
+
+@router.get("/named-plots/{uuid}/render")
+def render_named_plot(uuid: str):
+    """Render a code_plot to PNG, cached by (script × runs-in-scope)."""
+    from fastapi.responses import Response
+    plot = _store.get_named_plot(uuid)
+    if plot is None:
+        raise HTTPException(404, "Named plot not found")
+    config = json.loads(plot.config_json) if plot.config_json else {}
+    if config.get("plot_type") != "code_plot":
+        raise HTTPException(400, "Plot is not a code_plot")
+    source      = config.get("source") or ""
+    sweep_uuids = config.get("sweep_uuids")
+    figsize     = tuple(config.get("figsize") or (6.0, 4.0))
+    dpi         = int(config.get("dpi") or 140)
+
+    payload = _code_plot_payload(sweep_uuids=sweep_uuids)
+    key = plot_exec.cache_key(
+        script=source, sweep_uuids=sweep_uuids,
+        status_signature=payload["status_signature"],
+    )
+    cached = plot_exec.cache_get(key)
+    if cached is not None:
+        png, etag = cached
+        return Response(png, media_type="image/png", headers={"ETag": etag})
+
+    try:
+        png = plot_exec.render_code_plot(
+            script=source,
+            df_records=payload["df_records"],
+            array_keys_by_obs=payload["array_keys_by_obs"],
+            array_store_path=str(_array_store.h5_path) if _array_store else "",
+            figsize=figsize, dpi=dpi,
+        )
+    except plot_exec.CodePlotError as e:
+        raise HTTPException(422, {"message": e.message,
+                                  "traceback": e.traceback,
+                                  "line_no":   e.line_no})
+    etag = f'W/"{key[:16]}"'
+    plot_exec.cache_put(key, png, etag)
+    return Response(png, media_type="image/png", headers={"ETag": etag})
+
+
+@router.post("/named-plots/{uuid}/render-preview")
+def render_named_plot_preview(uuid: str, req: RenderPreviewRequest):
+    """Render an unsaved edit — same engine, same cache. Lets the editor
+    show output before the user commits the new source."""
+    from fastapi.responses import Response
+    # We require the plot to exist (so we can tie the preview to a uuid for
+    # invalidation purposes), but the script + scope come from the request.
+    plot = _store.get_named_plot(uuid)
+    if plot is None:
+        raise HTTPException(404, "Named plot not found")
+
+    payload = _code_plot_payload(sweep_uuids=req.sweep_uuids)
+    key = plot_exec.cache_key(
+        script=req.source, sweep_uuids=req.sweep_uuids,
+        status_signature=payload["status_signature"],
+    )
+    cached = plot_exec.cache_get(key)
+    if cached is not None:
+        png, etag = cached
+        return Response(png, media_type="image/png", headers={"ETag": etag})
+    try:
+        png = plot_exec.render_code_plot(
+            script=req.source,
+            df_records=payload["df_records"],
+            array_keys_by_obs=payload["array_keys_by_obs"],
+            array_store_path=str(_array_store.h5_path) if _array_store else "",
+            figsize=tuple(req.figsize), dpi=req.dpi,
+        )
+    except plot_exec.CodePlotError as e:
+        raise HTTPException(422, {"message": e.message,
+                                  "traceback": e.traceback,
+                                  "line_no":   e.line_no})
+    etag = f'W/"{key[:16]}"'
+    plot_exec.cache_put(key, png, etag)
+    return Response(png, media_type="image/png", headers={"ETag": etag})
 
 
 # ── SSE event stream ──────────────────────────────────────────────────────
