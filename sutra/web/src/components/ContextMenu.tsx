@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
@@ -13,6 +13,10 @@ export interface ContextMenuItem {
   danger?: boolean;
   /** Optional shortcut hint shown muted on the right. Display-only. */
   shortcut?: string;
+  /** Rendered in a floating card anchored to the menu item on hover
+   *  (after a small delay). Use for thumbnails, mini-previews, etc.
+   *  Sized to PREVIEW_W × PREVIEW_H — content should `w-full h-full`. */
+  hoverPreview?: ReactNode;
 }
 
 /** Use one of these between sections of related items. */
@@ -44,6 +48,10 @@ export function useContextMenu(items: ContextMenuEntry[]) {
 
   return {
     triggerProps: { onContextMenu: open },
+    // True from open through dismissal. Used by callers that want to defer
+    // expensive item-population (e.g. fetching related artifacts) until the
+    // user actually right-clicks.
+    isOpen: pos !== null,
     menu: pos
       ? createPortal(
           <Menu x={pos.x} y={pos.y} items={items} onClose={close} />,
@@ -52,6 +60,11 @@ export function useContextMenu(items: ContextMenuEntry[]) {
       : null,
   };
 }
+
+const PREVIEW_W = 280;
+const PREVIEW_H = 200;
+const HOVER_DELAY_MS = 150;
+
 
 function Menu({
   x,
@@ -65,12 +78,15 @@ function Menu({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   // Measure post-mount so we know how far to flip when the menu would otherwise
   // clip past the viewport edge.
   const [adjusted, setAdjusted] = useState<{ left: number; top: number }>({
     left: x,
     top: y,
   });
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -101,49 +117,103 @@ function Menu({
     };
   }, [onClose]);
 
+  // Clear pending hover timer on unmount.
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    };
+  }, []);
+
+  const onItemEnter = (idx: number) => {
+    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(
+      () => setHoveredIdx(idx),
+      HOVER_DELAY_MS,
+    );
+  };
+  const onItemLeave = () => {
+    if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = window.setTimeout(() => setHoveredIdx(null), 80);
+  };
+
+  // Compute floating-preview position. Anchor to the right edge of the
+  // hovered item; flip to the left if no room. Clamp vertically.
+  const hovered =
+    hoveredIdx !== null && hoveredIdx < items.length ? items[hoveredIdx] : null;
+  const previewNode =
+    hovered && !("type" in hovered) ? hovered.hoverPreview : null;
+  let previewStyle: CSSProperties | null = null;
+  if (previewNode && hoveredIdx !== null) {
+    const el = itemRefs.current[hoveredIdx];
+    if (el) {
+      const r = el.getBoundingClientRect();
+      const spaceRight = window.innerWidth - r.right;
+      const left =
+        spaceRight > PREVIEW_W + 12 ? r.right + 8 : r.left - PREVIEW_W - 8;
+      const top = Math.max(
+        6,
+        Math.min(r.top - 4, window.innerHeight - PREVIEW_H - 8),
+      );
+      previewStyle = { left, top, width: PREVIEW_W, height: PREVIEW_H };
+    }
+  }
+
   return (
-    <div
-      ref={ref}
-      role="menu"
-      className="fixed z-[60] border border-rule bg-paper shadow-lg min-w-[180px] py-0.5"
-      style={{ left: adjusted.left, top: adjusted.top }}
-      onContextMenu={(e) => e.preventDefault()}
-    >
-      {items.map((item, i) =>
-        "type" in item ? (
-          <div key={`sep-${i}`} className="my-0.5 border-t border-rule" />
-        ) : (
-          <button
-            key={`${i}-${item.label}`}
-            role="menuitem"
-            onClick={() => {
-              // Close BEFORE invoking so onSelect can navigate / open
-              // dialogs without React-rendering races.
-              onClose();
-              item.onSelect();
-            }}
-            className={cn(
-              "w-full text-left flex items-center gap-2 px-3 py-1.5 text-[12.5px] transition-colors",
-              item.danger
-                ? "text-accent hover:bg-accent-tint"
-                : "text-ink hover:bg-paper-2",
-            )}
-          >
-            {item.icon !== undefined && (
-              <span className="mono text-[11.5px] w-3.5 text-center text-ink-fade">
-                {item.icon}
-              </span>
-            )}
-            <span className="flex-1">{item.label}</span>
-            {item.shortcut && (
-              <span className="mono text-[10.5px] text-ink-fade tabular ml-3">
-                {item.shortcut}
-              </span>
-            )}
-          </button>
-        ),
+    <>
+      <div
+        ref={ref}
+        role="menu"
+        className="fixed z-[60] border border-rule bg-paper shadow-lg min-w-[180px] py-0.5"
+        style={{ left: adjusted.left, top: adjusted.top }}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        {items.map((item, i) =>
+          "type" in item ? (
+            <div key={`sep-${i}`} className="my-0.5 border-t border-rule" />
+          ) : (
+            <button
+              key={`${i}-${item.label}`}
+              ref={(el) => { itemRefs.current[i] = el; }}
+              role="menuitem"
+              onClick={() => {
+                // Close BEFORE invoking so onSelect can navigate / open
+                // dialogs without React-rendering races.
+                onClose();
+                item.onSelect();
+              }}
+              onMouseEnter={() => onItemEnter(i)}
+              onMouseLeave={onItemLeave}
+              className={cn(
+                "w-full text-left flex items-center gap-2 px-3 py-1.5 text-[12.5px] transition-colors",
+                item.danger
+                  ? "text-accent hover:bg-accent-tint"
+                  : "text-ink hover:bg-paper-2",
+              )}
+            >
+              {item.icon !== undefined && (
+                <span className="mono text-[11.5px] w-3.5 text-center text-ink-fade">
+                  {item.icon}
+                </span>
+              )}
+              <span className="flex-1">{item.label}</span>
+              {item.shortcut && (
+                <span className="mono text-[10.5px] text-ink-fade tabular ml-3">
+                  {item.shortcut}
+                </span>
+              )}
+            </button>
+          ),
+        )}
+      </div>
+      {previewNode && previewStyle && (
+        <div
+          className="fixed z-[61] border border-rule bg-paper shadow-lg pointer-events-none overflow-hidden"
+          style={previewStyle}
+        >
+          {previewNode}
+        </div>
       )}
-    </div>
+    </>
   );
 }
 

@@ -3,23 +3,52 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { useCatalogueSummary } from "@/lib/queries";
 import { useTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { CommandPalette } from "@/components/CommandPalette";
+import { Cheatsheet } from "@/components/Cheatsheet";
 
 // ChatPanel pulls in markdown + katex + codemirror autocomplete — heavy.
-// Defer it until the user actually opens the panel (⌘-K) so the home
+// Defer it until the user actually opens the panel (⌘-J) so the home
 // page bundle stays small.
 const ChatPanel = lazy(() =>
   import("@/components/ChatPanel").then((m) => ({ default: m.ChatPanel })),
 );
 
-export function AppShell({ children }: { children: ReactNode }) {
-  const [chatOpen, setChatOpen] = useState(false);
+/** True when the active element is a text-entry control where shortcuts
+ *  like `?` would otherwise eat the user's typed characters. */
+function isTypingTarget(t: EventTarget | null): boolean {
+  if (!(t instanceof HTMLElement)) return false;
+  const tag = t.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    t.isContentEditable
+  );
+}
 
-  // ⌘-K / Ctrl-K toggles the chat panel from anywhere.
+export function AppShell({ children }: { children: ReactNode }) {
+  const [chatOpen,    setChatOpen]    = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [sheetOpen,   setSheetOpen]   = useState(false);
+
+  // ⌘K → palette · ⌘J → assistant · ? → cheatsheet.
+  // `?` is guarded against text inputs so it doesn't fire while typing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "j") {
         e.preventDefault();
         setChatOpen((v) => !v);
+        return;
+      }
+      if (e.key === "?" && !mod && !e.altKey && !isTypingTarget(e.target)) {
+        e.preventDefault();
+        setSheetOpen((v) => !v);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -32,7 +61,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       <main className="flex-1">
         <div className="px-6 py-6">{children}</div>
       </main>
-      <Footer />
+      <Footer onShowCheatsheet={() => setSheetOpen(true)} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <Cheatsheet     open={sheetOpen}   onClose={() => setSheetOpen(false)} />
       {chatOpen && (
         <Suspense fallback={null}>
           <ChatPanel open={chatOpen} onClose={() => setChatOpen(false)} />
@@ -95,7 +126,7 @@ function TopBar({
           <button
             type="button"
             onClick={onToggleChat}
-            title="Toggle the assistant (⌘-K)"
+            title="Toggle the assistant (⌘-J)"
             className={cn(
               "mono text-[10.5px] uppercase tracking-wider border h-7 px-2 inline-flex items-center leading-none transition-colors",
               chatOpen
@@ -104,7 +135,7 @@ function TopBar({
             )}
           >
             assistant
-            <span className="ml-1.5 text-ink-fade/70 normal-case">⌘K</span>
+            <span className="ml-1.5 text-ink-fade/70 normal-case">⌘J</span>
           </button>
           <span className="mono text-[11px] text-ink-fade">
             {summary.isLoading ? "···" : `n=${summary.data?.sweeps.length ?? 0}`}
@@ -205,7 +236,7 @@ function NavLink({ to, label, active }: { to: string; label: string; active: boo
   );
 }
 
-function Footer() {
+function Footer({ onShowCheatsheet }: { onShowCheatsheet: () => void }) {
   return (
     <footer className="border-t border-rule">
       <div className="px-6 h-8 flex items-center gap-4 mono text-[10.5px] text-ink-fade tracking-wide uppercase">
@@ -219,6 +250,14 @@ function Footer() {
         >
           api docs ↗
         </a>
+        <button
+          type="button"
+          onClick={onShowCheatsheet}
+          className="hover:text-ink transition-colors uppercase tracking-wide"
+          title="Show keyboard shortcuts (?)"
+        >
+          shortcuts <span className="text-ink-fade/70 normal-case">?</span>
+        </button>
         <span className="ml-auto">v0.x</span>
       </div>
     </footer>

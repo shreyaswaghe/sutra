@@ -1,8 +1,7 @@
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { useCatalogueSummary } from "@/lib/queries";
-import { useContextMenu } from "@/components/ContextMenu";
-import { sweepMenuItems } from "@/components/ArtifactLink";
+import { useSweepContextMenu } from "@/components/ArtifactLink";
 import {
   TABLE_DENSITY_PY,
   TableControls,
@@ -703,7 +702,7 @@ function SweepTableRow({
   hidden: Set<string>;
 }) {
   const staleN = sweep.n_stale ?? 0;
-  const ctx = useContextMenu(sweepMenuItems(sweep.uuid));
+  const ctx = useSweepContextMenu(sweep.uuid);
   const py = TABLE_DENSITY_PY[density];
   return (
     <>

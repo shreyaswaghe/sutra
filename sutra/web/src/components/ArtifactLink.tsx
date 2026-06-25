@@ -1,5 +1,7 @@
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@/lib/api";
 import {
   copyToClipboard,
   openInNewTab,
@@ -46,15 +48,97 @@ export function runMenuItems(uuid: string): Entry[] {
   ];
 }
 
-export function sweepMenuItems(uuid: string): Entry[] {
-  return [
+/** Inline thumbnail for the hover-preview on code_plot menu entries.
+ *  Uses the cached `/render` endpoint — server-side cache keyed by
+ *  (script × runs-in-scope) so repeat hovers hit memory immediately. */
+function plotHoverPreview(plotUuid: string) {
+  return (
+    <img
+      src={`/api/named-plots/${plotUuid}/render`}
+      alt=""
+      className="w-full h-full object-contain bg-paper-2"
+      loading="eager"
+    />
+  );
+}
+
+interface PlotItem { uuid: string; name: string; plot_type?: string | null }
+
+/** Built lazily by useSweepContextMenu — plots are fetched on right-click,
+ *  so the items list grows when the data arrives. `loading` shows a single
+ *  italic placeholder; an empty array shows nothing (no plots configured).
+ *  code_plot entries also get a hover-preview thumbnail. */
+export function sweepMenuItems(
+  uuid: string,
+  plots?: PlotItem[],
+  loading?: boolean,
+): Entry[] {
+  const head: Entry[] = [
     navItem("Open sweep", `/sweeps/${uuid}`),
     newTabItem("Open in new tab", `/sweeps/${uuid}`),
     { type: "separator" },
     navItem("View resources", `/resources?sweep=${uuid}`, "📦"),
-    { type: "separator" },
-    copyItem(uuid),
   ];
+  const plotSection: Entry[] = [];
+  if (loading) {
+    plotSection.push(
+      { type: "separator" },
+      // Loading placeholder. Not clickable in any useful way; using a
+      // disabled-looking onSelect that closes the menu is fine.
+      { label: "Loading plots…", icon: "·", onSelect: () => { /* noop */ } },
+    );
+  } else if (plots && plots.length > 0) {
+    plotSection.push({ type: "separator" });
+    // Cap at 8 — keeps the menu from running off-screen for sweeps with
+    // many named plots. The full list is still on the sweep detail page.
+    for (const p of plots.slice(0, 8)) {
+      plotSection.push({
+        label:    p.name || p.uuid,
+        icon:     "▸",
+        onSelect: () => window.location.assign(`/plots/${p.uuid}`),
+        // Hover thumbnail only for code_plots — the render endpoint
+        // returns 400 for other plot types.
+        hoverPreview:
+          p.plot_type === "code_plot" ? plotHoverPreview(p.uuid) : undefined,
+      });
+    }
+    if (plots.length > 8) {
+      plotSection.push({
+        label: `… ${plots.length - 8} more on sweep page`,
+        icon: "·",
+        onSelect: () => window.location.assign(`/sweeps/${uuid}`),
+      });
+    }
+  }
+  return [...head, ...plotSection, { type: "separator" }, copyItem(uuid)];
+}
+
+/** Combines useContextMenu + a lazy fetch of sweepNamedPlots gated by the
+ *  open signal. The query fires on first right-click and is cached for
+ *  30s so subsequent right-clicks paint plot items immediately. */
+export function useSweepContextMenu(uuid: string) {
+  // Local mirror of ctx.isOpen, updated via effect — gives useQuery's
+  // `enabled` a value it can observe BEFORE we call useContextMenu on
+  // this render.
+  const [open, setOpen] = useState(false);
+  const plotsQ = useQuery({
+    queryKey:  ["sweep", uuid, "named-plots"] as const,
+    queryFn:   () => api.sweepNamedPlots(uuid),
+    enabled:   open,
+    staleTime: 30_000,
+  });
+  const items = sweepMenuItems(
+    uuid,
+    plotsQ.data?.map((p) => ({
+      uuid:      p.uuid,
+      name:      p.name,
+      plot_type: (p.config as { plot_type?: string | null } | null)?.plot_type ?? null,
+    })),
+    open && plotsQ.isLoading,
+  );
+  const ctx = useContextMenu(items);
+  useEffect(() => { setOpen(ctx.isOpen); }, [ctx.isOpen]);
+  return ctx;
 }
 
 export function plotMenuItems(uuid: string): Entry[] {
@@ -156,7 +240,7 @@ export function SweepLink({
   title,
   onClick,
 }: BaseProps & { uuid: string }) {
-  const ctx = useContextMenu(sweepMenuItems(uuid));
+  const ctx = useSweepContextMenu(uuid);
   return (
     <>
       <Link
