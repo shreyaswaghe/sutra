@@ -52,8 +52,10 @@ export function MentionPopup({ query, anchor, onSelect, onClose }: MentionPopupP
     return () => clearTimeout(t);
   }, [query, anchor]);
 
-  // Reset selection when the popup opens or the candidate list shifts.
-  useEffect(() => { setIdx(0); }, [items.length, anchor]);
+  // Reset selection when the candidate list shifts. `anchor` deliberately
+  // NOT in the dep list — it can re-mint on every keystroke in the
+  // textarea and would otherwise clobber keyboard navigation.
+  useEffect(() => { setIdx(0); }, [items.length]);
 
   // Auto-scroll the selected row into view so keyboard nav stays visible
   // when the highlight moves off the end of the popup.

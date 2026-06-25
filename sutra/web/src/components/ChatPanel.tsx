@@ -94,9 +94,14 @@ export function ChatPanel({
     mentionRangeRef.current = { start: i, end: pos };
     setMentionQuery(query);
     const rect = ta.getBoundingClientRect();
-    // Cheap anchor — anchor above the textarea, not the exact cursor. Good
-    // enough for the side-drawer's narrow textarea.
-    setMentionAnchor({ x: rect.left, y: rect.top });
+    // Stable-identity update — only mint a new object when the position
+    // actually changes. Otherwise the popup sees a new `anchor` reference
+    // on every keystroke and resets keyboard selection to the top.
+    setMentionAnchor((prev) =>
+      prev && prev.x === rect.left && prev.y === rect.top
+        ? prev
+        : { x: rect.left, y: rect.top }
+    );
   }, []);
 
   const onSelectMention = useCallback((c: MentionCandidate) => {
@@ -416,7 +421,16 @@ export function ChatPanel({
               requestAnimationFrame(updateMentionState);
             }}
             onClick={updateMentionState}
-            onKeyUp={updateMentionState}
+            onKeyUp={(e) => {
+              // Skip the popup's own navigation keys — those don't change
+              // the @-token, and re-running updateMentionState here would
+              // clobber the popup's selection on every arrow press.
+              if (mentionAnchor &&
+                  ["Enter", "Tab", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) {
+                return;
+              }
+              updateMentionState();
+            }}
             onKeyDown={(e) => {
               // Let the popup handle Enter/Tab/Arrows when it's open.
               if (mentionAnchor &&
