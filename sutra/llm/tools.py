@@ -25,6 +25,12 @@ def _plot_includes_sweep(cfg: dict, sweep_uuid: str) -> bool:
     return explicit is None or sweep_uuid in explicit
 
 
+def _dtype_value(obs) -> str:
+    """Render an Observable.dtype as its enum value string ('scalar', etc.)."""
+    d = obs.dtype
+    return d.value if hasattr(d, "value") else str(d)
+
+
 def _plot_scope_str(cfg: dict) -> str:
     explicit = cfg.get("sweep_uuids")
     if explicit is None:
@@ -135,6 +141,29 @@ TOOL_SCHEMAS = [
                     },
                 },
                 "required": ["run_uuid", "log_type"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_observable",
+            "description": (
+                "Describe a catalogue observable: dtype, unit, description, "
+                "version, the sweeps that record it, and a coverage count "
+                "(how many runs have a non-null value). Use whenever the "
+                "user asks 'what is <observable name>' or pastes/mentions "
+                "an obs-… or obsval-… UUID."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ident": {"type": "string",
+                              "description":
+                              "Observable name (e.g. 'result.magnetization') "
+                              "OR an obs-… uuid OR an obsval-… uuid."},
+                },
+                "required": ["ident"],
             },
         },
     },
@@ -680,6 +709,76 @@ class ToolHandler:
             if env:
                 parts.append(f"  env:         {len(env)} captured key(s)")
 
+        return "\n".join(parts)
+
+    # ── get_observable ─────────────────────────────────────────────────────
+
+    def _tool_get_observable(self, ident: str) -> str:
+        """Look up an observable by name OR uuid (obs- or obsval-)."""
+        from sqlmodel import select
+        from ..core.models import Observable, ObservableValue, Sweep
+
+        obs = None
+        if ident.startswith("obs-"):
+            with self._store.session() as s:
+                obs = s.exec(
+                    select(Observable).where(Observable.uuid == ident)
+                ).first()
+        elif ident.startswith("obsval-"):
+            with self._store.session() as s:
+                row = s.exec(
+                    select(ObservableValue).where(ObservableValue.uuid == ident)
+                ).first()
+                if row:
+                    obs = s.exec(
+                        select(Observable).where(Observable.id == row.observable_id)
+                    ).first()
+        if obs is None:
+            # Fall back to name lookup at catalogue scope.
+            obs = self._store.get_catalogue_observable(self._catalogue_id, ident)
+        if obs is None:
+            return (f"Observable {ident!r} not found. Try list_sweeps to see "
+                    "available observable names.")
+
+        # Subscribed sweeps + coverage. Cheap walk.
+        from ..core.models import SweepObservable
+        subs: list[tuple[str, str]] = []
+        n_values = 0
+        with self._store.session() as s:
+            sweep_ids = [
+                so.sweep_id for so in s.exec(
+                    select(SweepObservable).where(
+                        SweepObservable.observable_id == obs.id
+                    )
+                ).all()
+            ]
+            for sid in sweep_ids:
+                sw = s.exec(select(Sweep).where(Sweep.id == sid)).first()
+                if sw:
+                    subs.append((sw.uuid, sw.name))
+            n_values = len(s.exec(
+                select(ObservableValue.id).where(
+                    ObservableValue.observable_id == obs.id
+                )
+            ).all())
+
+        parts = [
+            f"Observable {obs.uuid}",
+            f"  name:    {obs.name}",
+            f"  dtype:   {_dtype_value(obs)}",
+            f"  unit:    {obs.unit or '(none)'}",
+            f"  stage:   {obs.stage}",
+            f"  version: {obs.version}",
+        ]
+        if obs.description:
+            parts.append(f"  description: {obs.description}")
+        parts.append(f"  recorded values: {n_values}")
+        if subs:
+            parts.append(f"  subscribed in {len(subs)} sweep(s):")
+            for uid, name in subs[:8]:
+                parts.append(f"    {name}  ({uid})")
+            if len(subs) > 8:
+                parts.append(f"    … and {len(subs) - 8} more")
         return "\n".join(parts)
 
     # ── read_run_code ──────────────────────────────────────────────────────

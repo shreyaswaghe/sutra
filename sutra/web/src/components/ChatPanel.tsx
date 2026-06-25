@@ -496,16 +496,10 @@ function MessageView({
               remarkPlugins={[remarkGfm, remarkMath]}
               rehypePlugins={[rehypeKatex]}
               components={{
-                // Render UUIDs inline as plot/run/etc thumbnails when we
-                // recognise the prefix. Bare text otherwise.
-                p: ({ children }) => (
-                  <p className="mb-2 last:mb-0">
-                    {renderInlineRefs(children)}
-                  </p>
-                ),
-                li: ({ children }) => (
-                  <li>{renderInlineRefs(children)}</li>
-                ),
+                // No className overrides on <p>/<li> — typography lives in
+                // index.css under .chat-md so it stays editable centrally.
+                p:  ({ children }) => <p>{renderInlineRefs(children)}</p>,
+                li: ({ children }) => <li>{renderInlineRefs(children)}</li>,
                 code: ({ inline, children, ...props }: { inline?: boolean; children?: React.ReactNode }) =>
                   inline
                     ? <code className="mono text-[11.5px] bg-paper-2 px-1 py-0.5">{children}</code>

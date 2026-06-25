@@ -52,19 +52,29 @@ export function MentionPopup({ query, anchor, onSelect, onClose }: MentionPopupP
     return () => clearTimeout(t);
   }, [query, anchor]);
 
-  // Reset selection when the candidate list shifts.
-  useEffect(() => { setIdx(0); }, [items.length]);
+  // Reset selection when the popup opens or the candidate list shifts.
+  useEffect(() => { setIdx(0); }, [items.length, anchor]);
+
+  // Auto-scroll the selected row into view so keyboard nav stays visible
+  // when the highlight moves off the end of the popup.
+  const listRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = listRef.current?.children[idx] as HTMLElement | undefined;
+    el?.scrollIntoView({ block: "nearest" });
+  }, [idx]);
 
   // Keyboard nav. Capture-phase so we intercept before the textarea's
-  // onKeyDown (which would otherwise submit on Enter).
+  // onKeyDown (which would otherwise submit on Enter or move the cursor).
   useEffect(() => {
     if (!anchor) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setIdx((i) => Math.min(i + 1, items.length - 1));
+        e.stopPropagation();
+        setIdx((i) => Math.min(i + 1, Math.max(items.length - 1, 0)));
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
+        e.stopPropagation();
         setIdx((i) => Math.max(i - 1, 0));
       } else if (e.key === "Enter" || e.key === "Tab") {
         if (items[idx]) {
@@ -74,6 +84,7 @@ export function MentionPopup({ query, anchor, onSelect, onClose }: MentionPopupP
         }
       } else if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         onClose();
       }
     };
