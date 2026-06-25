@@ -1,12 +1,8 @@
 import { Link } from "@tanstack/react-router";
-import { lazy, Suspense } from "react";
 import { useSweepNamedPlots } from "@/lib/queries";
 import type { NamedPlot } from "@/lib/api";
 import { PlotLink } from "@/components/ArtifactLink";
-
-const NamedPlotThumb = lazy(() =>
-  import("@/components/NamedPlotThumb").then((m) => ({ default: m.NamedPlotThumb })),
-);
+import { PlotThumb } from "@/components/PlotThumb";
 
 /**
  * Section on the sweep detail page that lists catalogue plots whose
@@ -87,15 +83,10 @@ function BacklinkCard({ plot }: { plot: NamedPlot }) {
       title={plot.name}
     >
       <div className="h-[140px] border-b border-rule bg-paper">
-        <Suspense
-          fallback={
-            <div className="h-full flex items-center justify-center text-[11px] text-ink-fade italic">
-              loading preview…
-            </div>
-          }
-        >
-          <NamedPlotThumb plotUuid={plot.uuid} />
-        </Suspense>
+        <PlotThumb
+          plotUuid={plot.uuid}
+          plotType={(plot.config as { plot_type?: string }).plot_type}
+        />
       </div>
       <div className="px-3 py-2 space-y-1">
         <div className="flex items-baseline gap-2">

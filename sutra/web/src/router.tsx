@@ -7,6 +7,7 @@ import {
 import { lazy, Suspense } from "react";
 
 import { AppShell } from "@/components/AppShell";
+import { api } from "@/lib/api";
 
 // Routes are code-split — each page lands in its own chunk and is fetched
 // on first navigation. The initial bundle stays small enough that the
@@ -157,6 +158,15 @@ const sweepDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sweeps/$sweepUuid",
   component: SweepDetailPage,
+  // Hovering a sweep link triggers this loader (defaultPreload: "intent").
+  // ensureQueryData hits cache if fresh, otherwise fetches + populates so
+  // the navigation paints with no waterfall. queryKey MUST match the
+  // component's useSweepDetail key for the cache hit to land.
+  loader: ({ context, params }) =>
+    context.queryClient.ensureQueryData({
+      queryKey: ["sweep", params.sweepUuid, "detail"],
+      queryFn: () => api.sweepDetail(params.sweepUuid),
+    }),
   validateSearch: (raw: Record<string, unknown>): SweepSearch => {
     const out: SweepSearch = {};
     if (raw.density === "compact" || raw.density === "dense") out.density = raw.density;
@@ -202,6 +212,14 @@ const runDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/runs/$runUuid",
   component: RunDetailPage,
+  // Prefetch the default (no-sort, no-filter) run detail on hover. The
+  // component swaps to a refined query when the user actually arrives with
+  // sortBy/filter search params — fine, that's still a fast network call.
+  loader: ({ context, params }) =>
+    context.queryClient.ensureQueryData({
+      queryKey: ["run", params.runUuid, "detail", null, 0, null],
+      queryFn: () => api.runDetail(params.runUuid),
+    }),
   validateSearch: (raw: Record<string, unknown>): RunSearch => {
     const out: RunSearch = {};
     if (typeof raw.sortBy === "string" && raw.sortBy) out.sortBy = raw.sortBy;
@@ -241,6 +259,11 @@ const resourceDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/resources/$resourceUuid",
   component: ResourceDetailPage,
+  loader: ({ context, params }) =>
+    context.queryClient.ensureQueryData({
+      queryKey: ["resource", params.resourceUuid, "detail"],
+      queryFn: () => api.resourceDetail(params.resourceUuid),
+    }),
 });
 
 const plotsIndexRoute = createRoute({
@@ -253,6 +276,11 @@ const plotDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/plots/$plotId",
   component: PlotDetailPage,
+  loader: ({ context, params }) =>
+    context.queryClient.ensureQueryData({
+      queryKey: ["named-plots", params.plotId],
+      queryFn: () => api.namedPlot(params.plotId),
+    }),
   validateSearch: (raw: Record<string, unknown>) => {
     const out: { ghost?: string } = {};
     // The ghost is a JSON-encoded PlotConfig snapshot. Stored as a string

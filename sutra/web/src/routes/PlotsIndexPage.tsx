@@ -1,16 +1,12 @@
 import { useNavigate } from "@tanstack/react-router";
 import { PlotLink } from "@/components/ArtifactLink";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNamedPlots, useCatalogueSummary } from "@/lib/queries";
 import type { PlotConfig } from "@/lib/plot";
 import { api, type NamedPlot } from "@/lib/api";
 import { cn } from "@/lib/utils";
-
-// Lazy load — even small Plotly thumbnails pay the cost.
-const NamedPlotThumb = lazy(() =>
-  import("@/components/NamedPlotThumb").then((m) => ({ default: m.NamedPlotThumb })),
-);
+import { PlotThumb } from "@/components/PlotThumb";
 
 export function PlotsIndexPage() {
   const { data, isLoading, error } = useNamedPlots();
@@ -256,18 +252,13 @@ function PlotIndexCard({
       )}
       title={plot.name}
     >
-      {/* Thumbnail — the affordance itself. Render in a small Plotly instance
-          via lazy module. Falls back to a placeholder while loading. */}
+      {/* Thumbnail — code_plots use the server-rendered PNG (no Plotly);
+          legacy plots fall through to the lazy Plotly thumb. */}
       <div className="h-[180px] border-b border-rule bg-paper">
-        <Suspense
-          fallback={
-            <div className="h-full flex items-center justify-center text-[11px] text-ink-fade italic">
-              loading preview…
-            </div>
-          }
-        >
-          <NamedPlotThumb plotUuid={plot.uuid} />
-        </Suspense>
+        <PlotThumb
+          plotUuid={plot.uuid}
+          plotType={(plot.config as { plot_type?: string }).plot_type}
+        />
       </div>
 
       <div className="p-3 space-y-1.5">
