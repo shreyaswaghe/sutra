@@ -559,6 +559,53 @@ class Study:
     def delete(self) -> None:
         self._store.delete_study(self._id)
 
+    def add_plot(
+        self, name: str, *,
+        source: str,
+        scope: str = "sweep",
+        figsize: tuple[float, float] | None = None,
+        dpi:     int | None = None,
+    ):
+        """Register a code_plot scoped to every sweep currently in this study.
+
+        Snapshot semantics: the sweep_uuids are captured at registration
+        time. Adding a sweep to the study later doesn't update existing
+        plots — re-run the launch script to refresh.
+        """
+        study_row = self._store.get_study(self._id)
+        if study_row is None:
+            raise RuntimeError(f"Study {self._id} not found")
+        sweep_uuids = [sw.uuid for sw in self._store.list_sweeps_in_study(self._id)]
+        if not sweep_uuids:
+            raise ValueError(
+                f"Study {study_row.name!r} has no sweeps — add at least one "
+                f"with study.add_sweep(sweep) before registering plots."
+            )
+        config = _build_plot_config(
+            source=source, sweep_uuids=sweep_uuids,
+            scope=scope, figsize=figsize, dpi=dpi,
+        )
+        return self._store.upsert_named_plot(
+            catalogue_id=study_row.catalogue_id,
+            name=name, config=config,
+        )
+
+    @property
+    def plot(self):
+        """Decorator: function body becomes the study-scoped plot source.
+
+        Equivalent forms::
+
+            @study.plot
+            def chi_vs_T(df, ax):
+                ...
+
+            @study.plot(name="χ(T)", figsize=(7, 4))
+            def _(df, ax):
+                ...
+        """
+        return _plot_decorator(self.add_plot)
+
     def aggregate_stats(self) -> dict:
         """Per-scalar-observable summary across all member sweeps' runs.
 
@@ -590,6 +637,106 @@ class Study:
                 "mean": statistics.fmean(vals),
             }
         return out
+
+
+# ── Plot SDK helpers ──────────────────────────────────────────────────────
+#
+# Shared by Sweep.add_plot / Study.add_plot / Catalogue.add_plot. A "code_plot"
+# is a Python script the server runs in a sandboxed worker, with ambient
+# names (df, ax, fig, plt, np, pd, sns, load_array, row) pre-populated.
+# We don't execute anything in the SDK — we only stash the source.
+
+_PLOT_AMBIENT = frozenset({
+    "df", "ax", "fig", "plt", "np", "pd", "sns", "load_array", "row",
+})
+
+
+def _extract_plot_body(fn: Callable) -> str:
+    """Extract the body of a decorated function as a dedented string.
+
+    Validates that every declared parameter name is one of the ambient
+    names the worker injects — catches `def f(axe)` typos at decoration
+    time instead of at first render."""
+    import ast as _ast
+    import inspect as _inspect
+    import textwrap as _textwrap
+
+    sig = _inspect.signature(fn)
+    unknown = [p for p in sig.parameters if p not in _PLOT_AMBIENT]
+    if unknown:
+        raise ValueError(
+            f"@plot decorator: parameter(s) {unknown!r} are not available "
+            f"in the plot namespace. Known: {sorted(_PLOT_AMBIENT)}."
+        )
+
+    raw = _inspect.getsource(fn)
+    dedented = _textwrap.dedent(raw)
+    tree = _ast.parse(dedented)
+    fdef = next(
+        (n for n in tree.body
+         if isinstance(n, (_ast.FunctionDef, _ast.AsyncFunctionDef))),
+        None,
+    )
+    if fdef is None or not fdef.body:
+        raise ValueError("@plot: could not locate function body in source")
+    # AST lineno is 1-indexed; the first body statement's line is where we
+    # slice the original (dedented) source. Slice-then-dedent preserves the
+    # user's formatting + comments (ast.unparse would strip them).
+    lines = dedented.splitlines()
+    body = "\n".join(lines[fdef.body[0].lineno - 1:])
+    return _textwrap.dedent(body).rstrip() + "\n"
+
+
+def _build_plot_config(
+    *,
+    source: str,
+    sweep_uuids: list[str] | None,
+    scope: str,
+    figsize: tuple[float, float] | None,
+    dpi: int | None,
+) -> dict:
+    """Compile-validate the source and return a config dict matching the
+    code_plot schema the UI editor produces."""
+    import textwrap as _textwrap
+    if scope not in ("sweep", "per_run"):
+        raise ValueError(f"scope must be 'sweep' or 'per_run', got {scope!r}")
+    body = _textwrap.dedent(source).strip("\n") + "\n"
+    try:
+        compile(body, "<sdk_plot>", "exec")
+    except SyntaxError as e:
+        raise SyntaxError(
+            f"plot source failed to compile: {e.msg} (line {e.lineno})"
+        ) from e
+    cfg: dict = {
+        "plot_type":   "code_plot",
+        "source":      body,
+        "sweep_uuids": sweep_uuids,
+        "scope":       scope,
+    }
+    if figsize is not None: cfg["figsize"] = [float(figsize[0]), float(figsize[1])]
+    if dpi is not None:     cfg["dpi"] = int(dpi)
+    return cfg
+
+
+def _plot_decorator(add_plot_fn: Callable, default_kwargs: dict | None = None):
+    """Build a @plot decorator that calls the bound add_plot_fn with the
+    extracted body. Supports both `@x.plot` (bare) and `@x.plot(name=...)`
+    (factory)."""
+    def factory(name=None, **kwargs):
+        # @x.plot used bare on a function: `name` is the function itself.
+        if callable(name) and not isinstance(name, str):
+            fn = name
+            body = _extract_plot_body(fn)
+            add_plot_fn(fn.__name__, source=body, **(default_kwargs or {}))
+            return fn
+        # @x.plot(name="…", scope="…", …)
+        def deco(fn: Callable) -> Callable:
+            body = _extract_plot_body(fn)
+            add_plot_fn(name or fn.__name__, source=body,
+                        **{**(default_kwargs or {}), **kwargs})
+            return fn
+        return deco
+    return factory
 
 
 class Sweep:
@@ -654,6 +801,53 @@ class Sweep:
     def runs(self) -> list:
         """All Run rows in this sweep."""
         return self._store.list_runs(self._id)
+
+    # ── Plots ─────────────────────────────────────────────────────────────
+
+    def add_plot(
+        self, name: str, *,
+        source: str,
+        scope: str = "sweep",
+        figsize: tuple[float, float] | None = None,
+        dpi:     int | None = None,
+    ):
+        """Register a code_plot scoped to this sweep.
+
+        The source string runs in the server's worker pool with ambient
+        names ``df``, ``ax``, ``fig``, ``plt``, ``np``, ``pd``, ``sns``,
+        ``load_array`` (and ``row`` in per_run scope). Idempotent: re-runs
+        upsert by ``(catalogue, name)`` so launch-script edits propagate.
+
+        Pair with :meth:`plot` for a decorator that extracts the body of
+        a real function.
+        """
+        sweep_row = self._store.get_sweep(self._id)
+        if sweep_row is None:
+            raise RuntimeError(f"Sweep {self._id} not found")
+        config = _build_plot_config(
+            source=source, sweep_uuids=[sweep_row.uuid],
+            scope=scope, figsize=figsize, dpi=dpi,
+        )
+        return self._store.upsert_named_plot(
+            catalogue_id=sweep_row.catalogue_id,
+            name=name, config=config,
+        )
+
+    @property
+    def plot(self):
+        """Decorator form: function body becomes the plot source.
+
+        Two equivalent usages::
+
+            @sweep.plot
+            def chi_vs_T(df, ax):
+                ax.scatter(df["T"], df["result.chi"])
+
+            @sweep.plot(name="χ(T)", scope="sweep", figsize=(7, 4))
+            def _(df, ax, load_array):
+                ...
+        """
+        return _plot_decorator(self.add_plot)
 
     # ── Run execution ─────────────────────────────────────────────────────
 
@@ -1090,6 +1284,32 @@ class Catalogue:
         for sw in self._store.list_sweeps(self._id):
             out.extend(self._store.list_runs(sw.id))
         return out
+
+    def add_plot(
+        self, name: str, *,
+        source: str,
+        scope: str = "sweep",
+        figsize: tuple[float, float] | None = None,
+        dpi:     int | None = None,
+    ):
+        """Register a catalogue-wide code_plot (auto-includes every sweep).
+
+        Use this for cross-sweep dashboards. ``sweep_uuids = None`` lets
+        the server pull the full sweep pool at render time, so adding
+        sweeps later just works.
+        """
+        config = _build_plot_config(
+            source=source, sweep_uuids=None,
+            scope=scope, figsize=figsize, dpi=dpi,
+        )
+        return self._store.upsert_named_plot(
+            catalogue_id=self._id, name=name, config=config,
+        )
+
+    @property
+    def plot(self):
+        """Decorator: function body becomes the catalogue-wide plot source."""
+        return _plot_decorator(self.add_plot)
 
     def declare_observables(self, observables: list[Observable]) -> None:
         """Declare observables at catalogue scope.
