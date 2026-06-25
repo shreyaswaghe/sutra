@@ -442,10 +442,16 @@ class ToolHandler:
         rows = self._store.list_scalar_values_for_sweep(sweep_id)
         return pd.DataFrame(rows) if rows else pd.DataFrame()
 
-    # ── UUID resolution helpers ────────────────────────────────────────────
+    # ── UUID/name resolution helpers ───────────────────────────────────────
+    # The chat panel inserts plain names from its @-mention popup; the user
+    # may also paste a UUID. Each resolver accepts either — UUID first
+    # (unambiguous), then exact name match, then case-insensitive substring.
 
     def _resolve_sweep(self, sweep_uuid: str):
         sw = self._store.get_sweep_by_uuid(sweep_uuid)
+        if sw is None:
+            sw = self._lookup_by_name(self._store.list_sweeps(self._catalogue_id),
+                                      sweep_uuid)
         if sw is None:
             raise ValueError(f"Sweep '{sweep_uuid}' not found.")
         return sw
@@ -453,8 +459,36 @@ class ToolHandler:
     def _resolve_run(self, run_uuid: str):
         run = self._store.get_run_by_uuid(run_uuid)
         if run is None:
+            # Run names aren't a thing; runs identify by uuid or by (sweep, params).
+            # Tolerate a partial uuid prefix at least.
+            for sw in self._store.list_sweeps(self._catalogue_id):
+                for r in self._store.list_runs(sw.id):
+                    if r.uuid.startswith(run_uuid):
+                        return r
+        if run is None:
             raise ValueError(f"Run '{run_uuid}' not found.")
         return run
+
+    def _resolve_plot(self, plot_uuid: str):
+        plot = self._store.get_named_plot(plot_uuid)
+        if plot is None:
+            plot = self._lookup_by_name(
+                self._store.list_named_plots(self._catalogue_id), plot_uuid)
+        if plot is None:
+            raise ValueError(f"Plot '{plot_uuid}' not found.")
+        return plot
+
+    @staticmethod
+    def _lookup_by_name(rows, needle: str):
+        """Exact-name match, then case-insensitive substring. None if absent."""
+        for r in rows:
+            if r.name == needle:
+                return r
+        n = needle.lower()
+        for r in rows:
+            if n in r.name.lower():
+                return r
+        return None
 
     # ── list_sweeps ────────────────────────────────────────────────────────
 

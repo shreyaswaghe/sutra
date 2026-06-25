@@ -1569,6 +1569,117 @@ class ToolCallRequest(BaseModel):
     args: dict
 
 
+@router.get("/mentions")
+def mentions(
+    q: str = "",
+    kinds: str | None = None,
+    limit: int = 30,
+):
+    """Typeahead source for the chat panel's '@' mention popup.
+
+    Returns up to ``limit`` candidates across all artifact kinds. Each row
+    carries enough display data for a tight one-line option:
+
+        {kind, uuid, label, sublabel}
+
+    Match is case-insensitive substring on the label (artifact name/uuid
+    prefix). Ranks exact-prefix matches above mid-string matches above
+    UUID-prefix matches.
+
+    ``kinds`` is a comma-separated subset of {sweep, run, plot, resource,
+    study, observable}. Defaults to all."""
+    if _catalogue_id is None or _store is None:
+        raise HTTPException(404, "No catalogue bound")
+    requested = {k.strip() for k in kinds.split(",")} if kinds else None
+    needle = q.strip().lower()
+
+    out: list[dict] = []
+
+    def take(kind: str) -> bool:
+        return requested is None or kind in requested
+
+    # Sweeps
+    if take("sweep"):
+        for sw in _store.list_sweeps(_catalogue_id):
+            out.append({
+                "kind": "sweep", "uuid": sw.uuid,
+                "label": sw.name,
+                "sublabel": sw.uuid,
+            })
+
+    # Studies
+    if take("study"):
+        for st in _store.list_studies(_catalogue_id):
+            out.append({
+                "kind": "study", "uuid": st.uuid,
+                "label": st.name,
+                "sublabel": st.uuid,
+            })
+
+    # Named plots
+    if take("plot"):
+        for p in _store.list_named_plots(_catalogue_id):
+            out.append({
+                "kind": "plot", "uuid": p.uuid,
+                "label": p.name,
+                "sublabel": p.uuid,
+            })
+
+    # Observables — catalogue-scoped names + their dtype
+    if take("observable"):
+        for o in _store.list_catalogue_observables(_catalogue_id):
+            out.append({
+                "kind": "observable", "uuid": o.uuid,
+                "label": o.name,
+                "sublabel": _dtype_str(o.dtype),
+            })
+
+    # Runs — bounded by `limit * 4` to keep memory in check on big
+    # catalogues; the filter step below narrows it.
+    if take("run"):
+        n_seen = 0
+        for sw in _store.list_sweeps(_catalogue_id):
+            for run in _store.list_runs(sw.id):
+                params = ", ".join(f"{k}={v}" for k, v in run.parameters.items())
+                out.append({
+                    "kind": "run", "uuid": run.uuid,
+                    "label": f"{sw.name}: {params}" if params else run.uuid,
+                    "sublabel": run.uuid,
+                })
+                n_seen += 1
+                if n_seen >= limit * 4:
+                    break
+            if n_seen >= limit * 4:
+                break
+
+    # Resources — same bounding logic
+    if take("resource"):
+        from sqlmodel import select
+        from ..core.models import Resource
+        with _store.session() as s:
+            rows = s.exec(select(Resource).limit(limit * 4)).all()
+            for r in rows:
+                out.append({
+                    "kind": "resource", "uuid": r.uuid,
+                    "label": r.name,
+                    "sublabel": f"{r.resource_type} · {r.uuid[:16]}",
+                })
+
+    # Match + rank
+    def score(row: dict) -> tuple[int, str]:
+        label = row["label"].lower()
+        if not needle:
+            return (3, label)
+        if label.startswith(needle):           return (0, label)
+        if needle in label:                    return (1, label)
+        if row["uuid"].lower().startswith(needle): return (2, label)
+        return (9, label)                                       # excluded
+
+    filtered = [r for r in out if score(r)[0] < 9] if needle else out
+    filtered.sort(key=score)
+    return filtered[:limit]
+
+
 @router.post("/llm/tool")
 def llm_tool_call(req: ToolCallRequest):
     """Invoke a single LLM tool directly — bypasses the chat loop.
