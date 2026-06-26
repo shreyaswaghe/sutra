@@ -10,16 +10,17 @@ type Mention = {
   sublabel: string;
 };
 
-/** Per-kind route mapping. Only the kinds we have detail routes for can
- *  be opened — study/observable typeahead hits still appear in the chat's
- *  @-mentions, but the palette filters them out so Enter never dead-ends. */
-const ROUTE: Partial<
-  Record<Mention["kind"], (uuid: string) => { to: string; params: Record<string, string> }>
-> = {
-  sweep:    (uuid) => ({ to: "/sweeps/$sweepUuid",       params: { sweepUuid: uuid } }),
-  run:      (uuid) => ({ to: "/runs/$runUuid",           params: { runUuid: uuid } }),
-  plot:     (uuid) => ({ to: "/plots/$plotId",           params: { plotId: uuid } }),
-  resource: (uuid) => ({ to: "/resources/$resourceUuid", params: { resourceUuid: uuid } }),
+/** Per-kind route mapping. Sweep / run / plot / resource have dedicated
+ *  detail pages. Observable + study don't (yet), so they route to home
+ *  with a search/filter parameter so the user lands somewhere relevant. */
+type RouteSpec = { to: string; params?: Record<string, string>; search?: Record<string, string> };
+const ROUTE: Record<Mention["kind"], (uuid: string, label: string) => RouteSpec> = {
+  sweep:      (uuid) => ({ to: "/sweeps/$sweepUuid",       params: { sweepUuid: uuid } }),
+  run:        (uuid) => ({ to: "/runs/$runUuid",           params: { runUuid: uuid } }),
+  plot:       (uuid) => ({ to: "/plots/$plotId",           params: { plotId: uuid } }),
+  resource:   (uuid) => ({ to: "/resources/$resourceUuid", params: { resourceUuid: uuid } }),
+  study:      (uuid) => ({ to: "/",                        search: { study: uuid } }),
+  observable: (_uuid, label) => ({ to: "/",                search: { q: label } }),
 };
 
 export function CommandPalette({
@@ -30,6 +31,15 @@ export function CommandPalette({
   const [idx, setIdx]         = useState(0);
   const navigate              = useNavigate();
   const inputRef              = useRef<HTMLInputElement>(null);
+  const activeRowRef          = useRef<HTMLLIElement | null>(null);
+
+  // Keep the highlighted row scrolled into the result list's viewport —
+  // otherwise holding ↓ pushes the selection past the bottom edge and the
+  // user loses track of where they are. `block: "nearest"` only scrolls
+  // when the row would otherwise be off-screen.
+  useEffect(() => {
+    activeRowRef.current?.scrollIntoView({ block: "nearest" });
+  }, [idx, results]);
 
   // Reset + focus on open. requestAnimationFrame so the input is in the
   // DOM before we ask the browser to focus it.
@@ -51,7 +61,7 @@ export function CommandPalette({
       try {
         const r = await api.mentions(q, { limit: 16 });
         if (cancelled) return;
-        setResults(r.filter((m) => m.kind in ROUTE));
+        setResults(r);
         setIdx(0);
       } catch { /* network blip — just leave the prior list */ }
     }, 120);
@@ -79,10 +89,10 @@ export function CommandPalette({
       if (e.key === "Enter") {
         const m = results[idx];
         if (!m) return;
-        const r = ROUTE[m.kind]?.(m.uuid);
+        const r = ROUTE[m.kind]?.(m.uuid, m.label);
         if (!r) return;
         e.preventDefault();
-        navigate({ to: r.to, params: r.params });
+        navigate({ to: r.to, params: r.params as never, search: r.search as never });
         onClose();
       }
     };
@@ -108,7 +118,7 @@ export function CommandPalette({
           type="text"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Jump to sweep, run, plot, resource…"
+          placeholder="Jump to sweep, run, plot, resource, observable, study…"
           className="w-full px-4 py-3 bg-transparent border-b border-rule text-ink placeholder:text-ink-fade outline-none mono text-[13px]"
         />
         <ul className="max-h-[50vh] overflow-y-auto">
@@ -125,11 +135,12 @@ export function CommandPalette({
           {results.map((m, i) => (
             <li
               key={`${m.kind}:${m.uuid}`}
+              ref={i === idx ? activeRowRef : undefined}
               onMouseEnter={() => setIdx(i)}
               onClick={() => {
-                const r = ROUTE[m.kind]?.(m.uuid);
+                const r = ROUTE[m.kind]?.(m.uuid, m.label);
                 if (!r) return;
-                navigate({ to: r.to, params: r.params });
+                navigate({ to: r.to, params: r.params as never, search: r.search as never });
                 onClose();
               }}
               className={cn(
