@@ -498,3 +498,150 @@ def test_sweep_description_update(cat):
     sweep = cat.create_sweep("desc_update", {"x": [1]}, [])
     cat._store.update_sweep_description(sweep.id, "updated")
     assert cat._store.get_sweep(sweep.id).description == "updated"
+
+
+# ── harvest: per-observable idempotency ───────────────────────────────────
+
+def test_harvest_fills_extractor_scalars_when_run_already_has_arrays(cat, tmp_path):
+    """The bug: a run that recorded ANY observable inline (arrays, images)
+    used to skip harvest entirely, so extractor-driven scalars stayed
+    empty. Fix: per-observable check — a run is eligible if any of its
+    extractor targets are still unpopulated."""
+    sweep = cat.create_sweep(
+        "harvest_mix", {"k": [0.1, 0.2]},
+        observables=[
+            Observable("result.scalar_from_log", dtype="scalar"),
+            Observable("result.trace",           dtype="array_1d"),
+        ],
+    )
+
+    # Each run records the array INLINE and attaches a log resource.
+    for k in (0.1, 0.2):
+        with sweep.run(k=k) as run:
+            run.record("result.trace", np.arange(5, dtype=float))
+            log = tmp_path / f"log_{k}.txt"
+            log.write_text(f"k={k} scalar_from_log={k * 10:.3f}\n")
+            run.attach_resource("log", log, resource_type="log")
+
+    # Register an extractor for the scalar; harvest must run despite the
+    # array values already being there.
+    def parse(p):
+        for line in p.read_text().splitlines():
+            for token in line.split():
+                if token.startswith("scalar_from_log="):
+                    return float(token.split("=", 1)[1])
+        raise ValueError("not found")
+
+    sweep.add_extractor("result.scalar_from_log", "log", parse)
+    n = sweep.harvest()
+    assert n == 2, "both runs should be eligible — neither has the scalar yet"
+
+    # Both runs now have BOTH observables populated.
+    df = sweep.dataframe()
+    assert sorted(df["k"].tolist()) == [0.1, 0.2]
+    assert sorted(df["result.scalar_from_log"].tolist()) == [1.0, 2.0]
+
+
+def test_harvest_is_idempotent(cat, tmp_path):
+    sweep = cat.create_sweep(
+        "harvest_idem", {"k": [0.5]},
+        observables=[Observable("result.x", dtype="scalar")],
+    )
+    with sweep.run(k=0.5) as run:
+        log = tmp_path / "log.txt"
+        log.write_text("x=7\n")
+        run.attach_resource("log", log, resource_type="log")
+
+    def parse(p):
+        return float(p.read_text().split("=", 1)[1])
+
+    sweep.add_extractor("result.x", "log", parse)
+    assert sweep.harvest() == 1
+    # Second call must be a no-op — every target is already populated.
+    assert sweep.harvest() == 0
+    # Only ONE recorded value, not two.
+    rows = cat._store.list_scalar_values_for_sweep(sweep.id)
+    assert rows[0]["result.x"] == 7.0
+
+
+def test_harvest_force_re_extracts(cat, tmp_path):
+    sweep = cat.create_sweep(
+        "harvest_force", {"k": [1]},
+        observables=[Observable("result.x", dtype="scalar")],
+    )
+    with sweep.run(k=1) as run:
+        log = tmp_path / "log.txt"
+        log.write_text("x=11\n")
+        run.attach_resource("log", log, resource_type="log")
+
+    sweep.add_extractor(
+        "result.x", "log",
+        lambda p: float(p.read_text().split("=", 1)[1]),
+    )
+    sweep.harvest()
+    # Mutate the log to simulate "fixed the parser, want to re-extract".
+    (tmp_path / "log.txt").write_text("x=22\n")
+    # No: the resource is content-addressed, so editing the file in-place
+    # doesn't change what the store reads — it reads via file_hash. The
+    # `force` path is interesting because it RE-RUNS the extractor against
+    # the same stored bytes. Easiest assertion: harvest(force=True) > 0.
+    n = sweep.harvest(force=True)
+    assert n == 1
+
+
+# ── Catalogue.dataframe / Sweep.dataframe ─────────────────────────────────
+
+def test_sweep_dataframe_one_row_per_run(cat):
+    sweep = cat.create_sweep(
+        "df_sweep", {"a": [1, 2, 3]},
+        observables=[Observable("result.y", dtype="scalar")],
+    )
+    for a in (1, 2, 3):
+        with sweep.run(a=a) as run:
+            run.record("result.y", a * a)
+
+    df = sweep.dataframe()
+    assert len(df) == 3
+    assert "run_uuid" in df.columns
+    assert "a" in df.columns
+    assert "result.y" in df.columns
+    assert sorted(df["a"].tolist()) == [1, 2, 3]
+    assert sorted(df["result.y"].tolist()) == [1, 4, 9]
+
+
+def test_sweep_dataframe_empty_when_no_runs(cat):
+    sweep = cat.create_sweep(
+        "df_empty", {"a": [1]}, observables=[Observable("result.y", dtype="scalar")],
+    )
+    df = sweep.dataframe()
+    assert df.empty
+
+
+def test_catalogue_dataframe_unions_across_sweeps(cat):
+    sw1 = cat.create_sweep("sw1", {"a": [1]}, observables=[Observable("o.x", dtype="scalar")])
+    sw2 = cat.create_sweep("sw2", {"b": [2]}, observables=[Observable("o.y", dtype="scalar")])
+    with sw1.run(a=1) as r: r.record("o.x", 10)
+    with sw2.run(b=2) as r: r.record("o.y", 20)
+
+    df = cat.dataframe()
+    assert len(df) == 2
+    # Each row carries its own sweep's columns; the other sweep's params
+    # come through as NaN.
+    assert set(df.columns) >= {"run_uuid", "a", "b", "o.x", "o.y"}
+
+
+def test_catalogue_dataframe_scoped_by_uuid_id_or_object(cat):
+    sw = cat.create_sweep("scoped", {"a": [1, 2]},
+                          observables=[Observable("o.x", dtype="scalar")])
+    for a in (1, 2):
+        with sw.run(a=a) as r: r.record("o.x", a * 10)
+
+    by_uuid = cat.dataframe(cat._store.get_sweep(sw.id).uuid)
+    by_id   = cat.dataframe(sw.id)
+    by_obj  = cat.dataframe(sw)
+    assert len(by_uuid) == len(by_id) == len(by_obj) == 2
+
+
+def test_catalogue_dataframe_unknown_uuid_raises(cat):
+    with pytest.raises(ValueError, match="not found"):
+        cat.dataframe("sweep-does-not-exist")
