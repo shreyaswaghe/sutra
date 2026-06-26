@@ -13,10 +13,12 @@ contents; jump to the one that matches your problem.
 - [Plots from the launch script](#plots-from-the-launch-script)
 - [Per-run code plots → image observable](#per-run-code-plots--image-observable)
 - [Studies for cross-sweep dashboards](#studies-for-cross-sweep-dashboards)
+- [Describe parameters and observables](#describe-parameters-and-observables)
+- [Export data as CSV / DataFrame](#export-data-as-csv--dataframe)
+- [Mark artifacts stale](#mark-artifacts-stale)
 - [Bypass the dirty-git check](#bypass-the-dirty-git-check)
 - [LLM assistant setup](#llm-assistant-setup)
 - [Re-harvesting after a parser bugfix](#re-harvesting-after-a-parser-bugfix)
-- [Mark runs stale](#mark-runs-stale)
 
 ---
 
@@ -288,6 +290,94 @@ new sweeps automatically.
 
 ---
 
+## Describe parameters and observables
+
+Give your params and observables human descriptions — they appear as
+hover tooltips on the runs-table column headers and feed the LLM's
+text search (so an alpha tester can ask "which sweep has X?" and the
+assistant grep-matches on your descriptions).
+
+At declaration time:
+
+```python
+sweep = cat.create_sweep(
+    name="airfoil_re_sweep",
+    parameters={"Re": [1e4, 1e5, 1e6], "aoa": [0, 5, 10]},
+    parameter_descriptions={
+        "Re":  "Reynolds number, chord-based",
+        "aoa": "Angle of attack in degrees",
+    },
+    observables=[
+        Observable("result.Cd", dtype="scalar", unit="-",
+                   description="Drag coefficient, far-field measurement"),
+    ],
+)
+```
+
+After the fact:
+
+```python
+sweep.describe_parameter("Re", "Reynolds number, chord-based")
+sweep.describe_parameters({"Re": "...", "aoa": "..."})  # bulk merge
+sweep.clear_parameter_descriptions()                    # reset
+
+sweep.describe_observable("result.Cd", "Drag coefficient (far field)")
+cat.describe_observable("result.energy", "Total system energy")   # catalogue-scoped
+```
+
+---
+
+## Export data as CSV / DataFrame
+
+Don't render Sutra plots for production — pull the raw scalar table
+into pandas and write whatever format you need:
+
+```python
+df = sweep.dataframe()
+# Columns: run_uuid, status, every parameter, every scalar observable
+# (NaN where the observable wasn't recorded for that run).
+
+df.to_csv("results.csv", index=False)
+df.to_parquet("results.parquet")
+df.to_json("results.json", orient="records")
+```
+
+Cross-sweep:
+
+```python
+df = cat.dataframe()                    # union of all sweeps
+df = cat.dataframe(sweep_uuid)          # one sweep
+df = cat.dataframe(sweep_obj)           # accepts Sweep object
+df = cat.dataframe(sweep_int_id)        # or integer id
+```
+
+For array-typed observables, use the `/api/sweeps/{uuid}/arrays/{name}`
+endpoint or read `cat._array_store.read(array_key)` directly. CLI
+equivalent is `sutra export PATH SWEEP_ID -o results.csv`.
+
+---
+
+## Mark artifacts stale
+
+Sutra has SDK-native staleness — no `_store` access required:
+
+```python
+cat.mark_stale("run-abc123")              # walks downstream by default
+cat.mark_stale("resource-def456", propagate=False)
+cat.mark_stale("nplot-ghi789")
+cat.mark_stale("obsval-jkl012")           # single observable value
+
+cat.clear_stale("run-abc123")             # single artifact, no descend
+cat.list_stale()                          # everything currently flagged
+```
+
+UUID prefix decides the artifact kind. Staleness propagates downstream
+through the lineage graph: marking a resource stale flags every
+observable value extracted from it, every plot built on those values,
+etc. Use `propagate=False` for a single-artifact flag with no cascade.
+
+---
+
 ## Bypass the dirty-git check
 
 By default Sutra refuses to record runs when the working tree has
@@ -320,14 +410,44 @@ For OpenAI / Anthropic / OpenRouter, set env vars (or drop a `.env`
 in your catalogue root or `$HOME`):
 
 ```bash
+# OpenAI
 export SUTRA_LLM_PROVIDER=openai
-export SUTRA_LLM_API_KEY="sk-..."
-export SUTRA_LLM_MODEL="gpt-4o"
+export OPENAI_API_KEY="sk-..."
+# default model: gpt-4o-mini (override with SUTRA_LLM_MODEL)
+
+# Anthropic — uses Anthropic's OpenAI-compatible endpoint
+export SUTRA_LLM_PROVIDER=anthropic
+export ANTHROPIC_API_KEY="sk-ant-..."
+# default model: claude-sonnet-4-6
+
+# OpenRouter (proxies to anyone)
+export SUTRA_LLM_PROVIDER=openrouter
+export OPENROUTER_API_KEY="sk-or-..."
 ```
 
-Providers `openai`, `anthropic`, `openrouter`, `ollama` preset the
-right `base_url`. Override with `SUTRA_LLM_BASE_URL=…` for any
-OpenAI-compatible endpoint.
+Override the resolved defaults with `SUTRA_LLM_MODEL=` and
+`SUTRA_LLM_BASE_URL=` for non-standard endpoints. The assistant
+sees the same tool set regardless of provider.
+
+### What the assistant can do
+
+| Tool | Use it for |
+|---|---|
+| `list_sweeps`, `get_sweep_stats`, `query_runs` | Orient + filter |
+| `get_run_details`, `read_run_log`, `read_run_code` | Drill into one run |
+| `aggregate_values(obs, group_by)` | "Mean X grouped by Y" |
+| `describe_observable(obs, scope)` | One-call statistical summary |
+| `pivot_table(obs, row_param, col_param)` | 2-D parameter table |
+| `grep_run_logs(query)` | "Which runs failed with OOM" |
+| `get_run_provenance(run)` | Git SHA / argv / env / packages |
+| `lineage_query(uuid, direction)` | Walk the artifact graph |
+| `mark_stale`, `bookmark_run`, `add_run_note` | Mutate (with undo) |
+| `create_plot`, `update_plot`, `pin_named_plot` | Plot management |
+| `set_filter`, `select_runs` | Drive the runs table from chat |
+
+The assistant always calls a tool before answering a data question,
+so it cannot fabricate values — the worst it can do is misinterpret
+a real result.
 
 A per-catalogue config file `.sutra/llm.json` also works:
 

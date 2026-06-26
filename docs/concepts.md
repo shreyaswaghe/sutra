@@ -59,13 +59,20 @@ sweep = cat.create_sweep(
     name="Re_scan",
     parameters={"Re": [1e4, 1e5, 1e6], "aoa": [0, 5, 10]},
     observables=["result.Cd", "result.Cl"],   # must already be declared
+    parameter_descriptions={                  # optional, hover tooltips + LLM search
+        "Re":  "Reynolds number, chord-based",
+        "aoa": "Angle of attack in degrees",
+    },
 )
 ```
 
 A sweep's parameter list is the **declared** grid. Actual runs can use
 any param values — the declared list is metadata for the UI (so it knows
 the axes) and for `sweep.plan(configs)` (which expands the cartesian
-product into pending runs).
+product into pending runs). The descriptions surface as hover tooltips
+on the runs-table column headers and are searchable by the LLM
+assistant (so an analyst can ask "which sweep varies the angle of
+attack?" and find the right sweep without inspecting code).
 
 ---
 
@@ -103,6 +110,11 @@ Observables can be **catalogue-scoped** (declared via
 `cat.declare_observables`, visible to every sweep) or **sweep-scoped**
 (declared inline in `create_sweep`). Catalogue-scoped is the default
 when you want the same observable across many sweeps.
+
+The `description` field shows up as a hover tooltip on the runs-table
+column header and feeds the LLM's text search. Always worth filling in
+for production observables — costs nothing at write time, helps every
+future reader (human or LLM) understand what the column means.
 
 Observables are **versioned**: redeclaring at a higher version creates
 a new row; older versions stay queryable. dtype mismatches at the same

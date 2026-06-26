@@ -179,13 +179,24 @@ invents numbers. Out of the box it talks to Ollama at
 config file:
 
 ```bash
-export SUTRA_LLM_PROVIDER=openai           # or anthropic, ollama (default)
-export SUTRA_LLM_API_KEY="sk-..."
-export SUTRA_LLM_MODEL="gpt-4o"            # or any model the provider serves
+# Anthropic
+export SUTRA_LLM_PROVIDER=anthropic
+export ANTHROPIC_API_KEY="sk-ant-..."        # default model: claude-sonnet-4-6
+
+# Or OpenAI
+export SUTRA_LLM_PROVIDER=openai
+export OPENAI_API_KEY="sk-..."               # default model: gpt-4o-mini
+
+# Or OpenRouter (gateway to anyone)
+export SUTRA_LLM_PROVIDER=openrouter
+export OPENROUTER_API_KEY="sk-or-..."
 ```
 
-Or drop a `.env` in your catalogue root with the same variables. See
-`.env.example` for the full set.
+Override defaults with `SUTRA_LLM_MODEL=` / `SUTRA_LLM_BASE_URL=`,
+or drop a `.env` in your catalogue root with the same variables.
+See [`docs/cookbook.md`](docs/cookbook.md#llm-assistant-setup) for
+the full setup, model recommendations, and the assistant's tool
+inventory.
 
 ---
 
