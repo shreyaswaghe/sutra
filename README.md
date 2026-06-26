@@ -19,21 +19,47 @@ Sutra is aimed at maximizing **delight** in the process of data-crunching post-s
 
 ---
 
+## Install
+
+In your research project's venv:
+
+```bash
+# uv (recommended)
+uv add git+https://github.com/shreyaswaghe/sutra
+
+# pip
+pip install git+https://github.com/shreyaswaghe/sutra.git
+```
+
+You get the `sutra` CLI on your PATH and `from sutra import Catalogue,
+Observable` in Python. Nothing assumes a particular working directory
+— `Catalogue.open(path)` accepts any absolute or relative path.
+
+---
+
 ## Run the demo in 30 seconds
 
 ```bash
-git clone https://github.com/shreyaswaghe/sutra.git && cd sutra
-uv sync                                  # installs everything
-uv run sutra demo                        # populates 5 example sims + opens the UI
+sutra demo                               # 5 example sims into ./sutra_demo + opens the UI
 ```
 
 Then open <http://localhost:8000>. Five sweeps land in your browser
 covering scalars, time-series, image filmstrips, networks, and chaos.
 Poke around — every sweep / run / plot / resource is clickable.
 
-Use `--reset` to repopulate from scratch, `--only heat,sir` to pick a
-subset, or `--full` for the slower-but-richer parameter grids
-(~10 min instead of 30 s).
+Flags: `--path` to put the catalogue elsewhere, `--reset` to repopulate
+from scratch, `--only heat,sir` to pick a subset, `--full` for the
+slower-but-richer parameter grids (~10 min instead of 30 s).
+
+---
+
+## Hacking on Sutra itself
+
+```bash
+git clone https://github.com/shreyaswaghe/sutra.git && cd sutra
+uv sync                                  # dev install, tests + pdoc available
+uv run pytest                            # 459 tests, ~30s
+```
 
 ---
 

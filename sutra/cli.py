@@ -106,34 +106,14 @@ def demo_cmd(path: str, full: bool, no_serve: bool, port: int,
 
     Bundled sims: heat, ising, cpm, sir, lorenz — each demonstrates a
     different Sutra surface (scalars, arrays, image_sets, resources,
-    studies). Requires examples/ at the repo root, so this command
-    works from a cloned + editable-installed checkout.
+    studies). Shipped inside the wheel at ``sutra.examples``.
     """
     import shutil
-
-    repo_root = Path(__file__).resolve().parents[1]
-    examples_dir = repo_root / "examples"
-    if not examples_dir.exists():
-        click.echo(
-            "Error: examples/ not found next to the sutra package. "
-            "`sutra demo` only works from a cloned repo with an editable "
-            "install (`uv sync` from the repo root). For a non-editable "
-            "install, write your own launch script.",
-            err=True,
-        )
-        sys.exit(1)
-    # examples/ is at the repo root, not a package on sys.path by default.
-    if str(repo_root) not in sys.path:
-        sys.path.insert(0, str(repo_root))
 
     # Lazy imports — examples pull in matplotlib / h5py / numpy which
     # we don't want loading for unrelated CLI commands.
     from sutra import Catalogue
-    import examples.heat   as heat
-    import examples.ising  as ising
-    import examples.cpm    as cpm
-    import examples.sir    as sir
-    import examples.lorenz as lorenz
+    from sutra.examples import heat, ising, cpm, sir, lorenz
     sims = {"heat": heat, "ising": ising, "cpm": cpm, "sir": sir, "lorenz": lorenz}
 
     selected = [s.strip() for s in only.split(",") if s.strip()]

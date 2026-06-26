@@ -33,3 +33,34 @@ dev = [
     "pytest-asyncio>=0.23",
     "pdoc>=14.6",
 ]
+
+# Wheel contents — what reaches the user via
+# `pip install git+https://github.com/shreyaswaghe/sutra`.
+[tool.hatch.build.targets.wheel]
+packages = ["sutra"]
+# Built React bundle is an artifact under sutra/ — we need it at
+# runtime for `sutra serve`. The Python example sims under
+# sutra/examples/ ride along inside the package automatically.
+artifacts = ["sutra/web/dist/**"]
+# Trim the dev half of sutra/web/ — node_modules alone is 11k+ files.
+exclude = [
+    "sutra/web/node_modules",
+    "sutra/web/src",
+    "sutra/web/public",
+    "sutra/web/package.json",
+    "sutra/web/package-lock.json",
+    "sutra/web/tsconfig*.json",
+    "sutra/web/vite.config.ts",
+    "sutra/web/postcss.config.cjs",
+    "sutra/web/tailwind.config.*",
+    "sutra/web/index.html",
+    "sutra/web/.gitignore",
+]
+
+[tool.hatch.build.targets.sdist]
+# Source dist gets the same trim so `pip install` from sdist doesn't
+# drag node_modules along either.
+exclude = [
+    "sutra/web/node_modules",
+    "sutra/web/dist",   # rebuilt from sdist via `npm run build`
+]
