@@ -3,11 +3,16 @@ import { useMemo } from "react";
 import { useCatalogueSummary, useNamedPlots } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 
+type RouteSearch = { study?: string | null };
+
 /** Persistent left navigation. Three sections — sweeps, studies, pinned
  *  plots — with the current page highlighted. Bookmarked plots only;
  *  the full list is at /plots. */
 export function LeftPane({ collapsed }: { collapsed: boolean }) {
-  const path = useRouterState({ select: (s) => s.location.pathname });
+  const path   = useRouterState({ select: (s) => s.location.pathname });
+  // Tracks the home page's `?study=…` so the matching study row highlights.
+  const search = useRouterState({ select: (s) => s.location.search }) as RouteSearch;
+  const activeStudy = path === "/" ? (search.study ?? null) : null;
   const summary = useCatalogueSummary();
   const plotsQ = useNamedPlots();
 
@@ -74,9 +79,10 @@ export function LeftPane({ collapsed }: { collapsed: boolean }) {
           {studies.map((st) => (
             <NavRow
               key={st.uuid}
-              to="/"   // no dedicated study route yet — land on home
+              to="/"
+              search={{ study: st.uuid }}
               meta={`${st.n_sweeps} sw`}
-              active={false}
+              active={activeStudy === st.uuid}
             >
               {st.name}
             </NavRow>
@@ -141,16 +147,18 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 interface NavRowProps {
   to: string;
   params?: Record<string, string>;
+  search?: Record<string, string | null>;
   active: boolean;
   meta?: string;
   children: React.ReactNode;
 }
 
-function NavRow({ to, params, active, meta, children }: NavRowProps) {
+function NavRow({ to, params, search, active, meta, children }: NavRowProps) {
   return (
     <Link
       to={to}
       params={params as never}
+      search={search as never}
       className={cn(
         "flex items-baseline gap-2 px-3 py-1 text-[12.5px] truncate transition-colors",
         active
