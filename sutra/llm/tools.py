@@ -878,16 +878,19 @@ class ToolHandler:
         parts.append(f"Total runs: {len(df)}  Completed: {(df['status']=='completed').sum() + (df['status']=='harvested').sum()}")
 
         param_cols = [c for c in df.columns if c not in ("run_uuid", "_run_id", "status") and c not in obs_names]
+        param_descs = sw.parameter_descriptions or {}
         if param_cols:
             parts.append("\nParameter ranges:")
             for col in param_cols:
                 try:
                     vals = sorted(df[col].dropna().unique().tolist())
-                    parts.append(f"  {col}: {vals}")
+                    suffix = f"  — {param_descs[col]}" if param_descs.get(col) else ""
+                    parts.append(f"  {col}: {vals}{suffix}")
                 except Exception:
                     pass
 
         if obs_names:
+            obs_by_name = {o.name: o for o in obs}
             parts.append("\nObservable statistics:")
             for obs_name in obs_names:
                 safe_col = obs_name.replace(".", "_")
@@ -900,7 +903,9 @@ class ToolHandler:
                     continue
                 mn, mx, mu = min(vals), max(vals), sum(vals) / len(vals)
                 std = statistics.stdev(vals) if len(vals) > 1 else 0.0
-                parts.append(f"  {obs_name}: min={mn:.4g}  max={mx:.4g}  mean={mu:.4g}  std={std:.4g}  n={len(vals)}")
+                desc = obs_by_name.get(obs_name).description if obs_by_name.get(obs_name) else None
+                suffix = f"  — {desc}" if desc else ""
+                parts.append(f"  {obs_name}: min={mn:.4g}  max={mx:.4g}  mean={mu:.4g}  std={std:.4g}  n={len(vals)}{suffix}")
 
         return "\n".join(parts)
 
@@ -1545,12 +1550,32 @@ class ToolHandler:
 
         with self._store.session() as s:
             for sw in s.exec(select(Sweep).where(Sweep.catalogue_id == self._catalogue_id)).all():
-                hay = " ".join([sw.name or "", sw.description or ""]).lower()
+                param_blob = " ".join((sw.parameter_descriptions or {}).values())
+                hay = " ".join([sw.name or "", sw.description or "", param_blob]).lower()
                 if q in hay:
-                    hits.append(
-                        f"sweep   {sw.uuid}  {sw.name!r}  — {snippet(sw.description or sw.name, q)}"
-                    )
+                    # If the hit is in a parameter description, lead with it.
+                    for pname, pdesc in (sw.parameter_descriptions or {}).items():
+                        if q in pdesc.lower():
+                            hits.append(
+                                f"sweep   {sw.uuid}  {sw.name!r}  param {pname!r}: "
+                                f"{snippet(pdesc, q)}"
+                            )
+                            break
+                    else:
+                        hits.append(
+                            f"sweep   {sw.uuid}  {sw.name!r}  — {snippet(sw.description or sw.name, q)}"
+                        )
                 if len(hits) >= limit: break
+            if len(hits) < limit:
+                from ..core.models import Observable as _Obs
+                for o in s.exec(
+                    select(_Obs).where(_Obs.catalogue_id == self._catalogue_id)
+                ).all():
+                    if o.description and q in o.description.lower():
+                        hits.append(
+                            f"obs     {o.uuid}  {o.name!r}  — {snippet(o.description, q)}"
+                        )
+                    if len(hits) >= limit: break
             if len(hits) < limit:
                 for r in s.exec(
                     select(Run).join(Sweep, Run.sweep_id == Sweep.id)

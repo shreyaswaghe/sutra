@@ -64,6 +64,7 @@ class Store:
                 "ALTER TABLE run ADD COLUMN is_stale BOOLEAN NOT NULL DEFAULT 0",
                 "ALTER TABLE observablevalue ADD COLUMN is_stale BOOLEAN NOT NULL DEFAULT 0",
                 "ALTER TABLE named_plot ADD COLUMN is_stale BOOLEAN NOT NULL DEFAULT 0",
+                "ALTER TABLE sweep ADD COLUMN parameter_descriptions JSON NOT NULL DEFAULT '{}'",
             ]:
                 try:
                     conn.execute(text(ddl))
@@ -202,6 +203,7 @@ class Store:
         description: str | None,
         parameter_schema: dict,
         tags: dict,
+        parameter_descriptions: dict | None = None,
     ) -> Sweep:
         sweep = Sweep(
             catalogue_id=catalogue_id,
@@ -209,12 +211,36 @@ class Store:
             description=description,
             parameter_schema=parameter_schema,
             tags=tags,
+            parameter_descriptions=parameter_descriptions or {},
         )
         with self.session() as s:
             s.add(sweep)
             s.commit()
             s.refresh(sweep)
             return _detach(sweep)
+
+    def update_sweep_parameter_descriptions(
+        self, sweep_id: int, descriptions: dict,
+    ) -> None:
+        """Replace per-parameter descriptions on a sweep. {} clears them."""
+        with self.session() as s:
+            sweep = s.get(Sweep, sweep_id)
+            if sweep is None:
+                return
+            sweep.parameter_descriptions = dict(descriptions)
+            s.add(sweep)
+            s.commit()
+
+    def update_observable_description(
+        self, observable_id: int, description: str | None,
+    ) -> None:
+        with self.session() as s:
+            obs = s.get(Observable, observable_id)
+            if obs is None:
+                return
+            obs.description = description
+            s.add(obs)
+            s.commit()
 
     def update_sweep_description(self, sweep_id: int, description: str) -> None:
         with self.session() as s:

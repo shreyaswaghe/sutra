@@ -838,6 +838,42 @@ class Sweep:
         """All Run rows in this sweep."""
         return self._store.list_runs(self._id)
 
+    # ── Descriptions ──────────────────────────────────────────────────────
+
+    def describe_parameter(self, name: str, text: str) -> None:
+        """Set the free-text description for one parameter on this sweep.
+        Appears as a hover tooltip on the runs-table column header and
+        feeds the LLM's text search."""
+        row = self._store.get_sweep(self._id)
+        if row is None:
+            raise RuntimeError(f"Sweep {self._id} not found")
+        descs = {**(row.parameter_descriptions or {}), name: text}
+        self._store.update_sweep_parameter_descriptions(self._id, descs)
+
+    def describe_parameters(self, descriptions: dict[str, str]) -> None:
+        """Bulk set per-parameter descriptions. Merges with any existing
+        entries; pass {} to clear via :meth:`clear_parameter_descriptions`."""
+        row = self._store.get_sweep(self._id)
+        if row is None:
+            raise RuntimeError(f"Sweep {self._id} not found")
+        merged = {**(row.parameter_descriptions or {}), **descriptions}
+        self._store.update_sweep_parameter_descriptions(self._id, merged)
+
+    def clear_parameter_descriptions(self) -> None:
+        self._store.update_sweep_parameter_descriptions(self._id, {})
+
+    def describe_observable(self, name: str, text: str) -> None:
+        """Set the description of an observable visible to this sweep —
+        sweep-local first, then catalogue-scoped subscription. Tooltip on
+        the runs-table column header."""
+        obs = self._store.get_observable_by_name(self._id, name)
+        if obs is None:
+            raise ValueError(
+                f"Observable {name!r} not visible to sweep {self._id}. "
+                "Declare it first.",
+            )
+        self._store.update_observable_description(obs.id, text)
+
     def dataframe(self) -> "pd.DataFrame":
         """Scalar table for this sweep — one row per run.
 
@@ -1425,6 +1461,69 @@ class Catalogue:
         """Decorator: function body becomes the catalogue-wide plot source."""
         return _plot_decorator(self.add_plot)
 
+    def describe_observable(self, name: str, text: str, *, version: int = 1) -> None:
+        """Set the description of a catalogue-scoped observable.
+        Use Sweep.describe_observable for sweep-local ones."""
+        obs = self._store.get_catalogue_observable(self._id, name, version=version)
+        if obs is None:
+            raise ValueError(f"Catalogue observable {name!r} v{version} not found")
+        self._store.update_observable_description(obs.id, text)
+
+    # ── Staleness ────────────────────────────────────────────────────────
+
+    def mark_stale(self, uuid: str, *, propagate: bool = True) -> int:
+        """Mark any artifact stale by UUID — routes by prefix
+        (``run-`` / ``resource-`` / ``obsval-`` / ``nplot-``).
+
+        With ``propagate=True`` (default), downstream artifacts in the
+        lineage graph are also flagged. Returns the number of newly-stale
+        artifacts including the target.
+        """
+        from .core.models import ArtifactKind
+        target_kind, target_id = self._resolve_artifact(uuid)
+        if not self._store.mark_stale(target_kind, target_id, True):
+            return 0
+        if not propagate:
+            return 1
+        return 1 + self._store.propagate_staleness(target_kind, target_id)
+
+    def clear_stale(self, uuid: str) -> bool:
+        """Un-flag a single artifact. Does NOT walk downstream — clear
+        descendants individually if you need a full cascade."""
+        kind, target_id = self._resolve_artifact(uuid)
+        return self._store.clear_staleness(kind, target_id)
+
+    def list_stale(self) -> list[dict]:
+        """All currently-stale artifacts in this catalogue."""
+        return self._store.list_stale(self._id)
+
+    def _resolve_artifact(self, uuid: str):
+        """UUID prefix → (ArtifactKind, id). Used by mark_stale/clear_stale."""
+        from .core.models import ArtifactKind
+        prefix_map = {
+            "run-":      (ArtifactKind.run,      self._store.get_run_by_uuid),
+            "resource-": (ArtifactKind.resource, self._store.get_resource_by_uuid),
+            "nplot-":    (ArtifactKind.named_plot, self._store.get_named_plot),
+        }
+        for prefix, (kind, lookup) in prefix_map.items():
+            if uuid.startswith(prefix):
+                row = lookup(uuid)
+                if row is None:
+                    raise ValueError(f"{kind.value} {uuid!r} not found")
+                return kind, row.id
+        if uuid.startswith("obsval-"):
+            from sqlmodel import select
+            from .core.models import ObservableValue
+            with self._store.session() as s:
+                row = s.exec(select(ObservableValue).where(ObservableValue.uuid == uuid)).first()
+                if row is None:
+                    raise ValueError(f"observable_value {uuid!r} not found")
+                return ArtifactKind.observable_value, row.id
+        raise ValueError(
+            f"unsupported UUID prefix for staleness: {uuid!r}. "
+            "Use run-, resource-, obsval-, or nplot-.",
+        )
+
     def declare_observables(self, observables: list[Observable]) -> None:
         """Declare observables at catalogue scope.
 
@@ -1505,6 +1604,7 @@ class Catalogue:
         description: str | None = None,
         tags: dict | None = None,
         extractors: dict[str, tuple[str, Callable[[Path], Any]]] | None = None,
+        parameter_descriptions: dict[str, str] | None = None,
     ) -> Sweep:
         """Declare a new parameter sweep with its observable quantities.
 
@@ -1512,6 +1612,10 @@ class Catalogue:
           - a string: references a catalogue-scoped observable by name. Auto-promoted
             if not yet declared at catalogue scope (a soft warning when introspected).
           - an Observable() instance: created as sweep-local (this sweep only).
+
+        `parameter_descriptions` is an optional ``{name: free-text}`` mapping.
+        Entries surface as hover tooltips on the runs-table column headers
+        and feed the LLM's text search.
         """
         sweep_db = self._store.create_sweep(
             catalogue_id=self._id,
@@ -1519,6 +1623,7 @@ class Catalogue:
             description=description,
             parameter_schema={k: list(v) for k, v in parameters.items()},
             tags=tags or {},
+            parameter_descriptions=parameter_descriptions or {},
         )
         for entry in observables:
             if isinstance(entry, str):

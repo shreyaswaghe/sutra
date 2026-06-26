@@ -80,6 +80,7 @@ export function SweepDetailPage() {
         paramKeys={paramKeys}
         scalarObs={scalarObs}
         nonScalarObs={nonScalarObs}
+        paramDescriptions={sweep.parameter_descriptions ?? {}}
       />
       {observables.some((o) => o.dtype === "array_1d") && (
         <Suspense
@@ -308,6 +309,13 @@ function SpecRow({ label, children }: { label: string; children: React.ReactNode
   );
 }
 
+/** Tooltip for an observable column header: name, unit (if any), and
+ *  the human description (if any), joined with em-dashes. */
+function obsTooltip(o: Observable): string {
+  const head = o.unit ? `${o.name} (${o.unit})` : o.name;
+  return o.description ? `${head} — ${o.description}` : head;
+}
+
 function dtypeShort(dtype: Observable["dtype"]) {
   switch (dtype) {
     case "scalar":     return "f";
@@ -335,11 +343,13 @@ function RunsTable({
   paramKeys,
   scalarObs,
   nonScalarObs,
+  paramDescriptions,
 }: {
   runs: RunRow[];
   paramKeys: string[];
   scalarObs: Observable[];
   nonScalarObs: Observable[];
+  paramDescriptions: Record<string, string>;
 }) {
   const [sort, setSort] = useState<SortState>({ col: "id", dir: "asc" });
   const [search, setSearch] = useState("");
@@ -600,6 +610,7 @@ function RunsTable({
         runNavSearch={runNavSearch}
         selectedRunUuids={selectedRunUuids}
         searchInputRef={searchInputRef}
+        paramDescriptions={paramDescriptions}
       />
     </section>
   );
@@ -624,7 +635,7 @@ function VirtualizedRunsTable({
   sorted, sort, clickHeader,
   visibleParams, visibleScalars, headerCopy,
   ranges, py, density, runNavSearch, selectedRunUuids,
-  searchInputRef,
+  searchInputRef, paramDescriptions,
 }: {
   sorted: RunRow[];
   sort: SortState;
@@ -638,6 +649,7 @@ function VirtualizedRunsTable({
   runNavSearch: Record<string, unknown>;
   selectedRunUuids: Set<string>;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
+  paramDescriptions: Record<string, string>;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const colCount = 3 + visibleParams.length + visibleScalars.length;
@@ -785,7 +797,7 @@ function VirtualizedRunsTable({
                 copyHint="copy name"
                 copied={headerCopy.lastCopied === p}
                 className="text-right px-3 mono text-[11px] uppercase tracking-wider"
-                title={p}
+                title={paramDescriptions[p] ? `${p} — ${paramDescriptions[p]}` : p}
               >
                 {p}
               </Th>
@@ -801,7 +813,7 @@ function VirtualizedRunsTable({
                 copyHint="copy uuid"
                 copied={headerCopy.lastCopied === o.uuid}
                 className="text-right px-3 mono text-[11px] uppercase tracking-wider"
-                title={o.unit ? `${o.name} (${o.unit})` : o.name}
+                title={obsTooltip(o)}
               >
                 {o.name}
               </Th>

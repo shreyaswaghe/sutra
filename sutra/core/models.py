@@ -114,6 +114,9 @@ class Sweep(SQLModel, table=True):
     name: str = Field(index=True)
     description: str | None = None
     parameter_schema: dict = Field(default_factory=dict, sa_column=Column(JSON))
+    # {name: str} — per-parameter free-text description. Surfaces as a hover
+    # tooltip on the runs-table column header + flows into LLM search.
+    parameter_descriptions: dict = Field(default_factory=dict, sa_column=Column(JSON))
     tags: dict = Field(default_factory=dict, sa_column=Column(JSON))
     # list of {"name": str, "expr": str} — user-defined derived variables
     user_vars: list = Field(default_factory=list, sa_column=Column(JSON))

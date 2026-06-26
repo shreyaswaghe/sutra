@@ -27,6 +27,8 @@ export interface Sweep {
   name: string;
   description: string | null;
   parameter_schema: Record<string, unknown[]>;
+  /** {param_name: free-text} — hover-tooltip source for runs-table headers. */
+  parameter_descriptions: Record<string, string>;
   tags: Record<string, unknown>;
   user_vars: Array<{ name: string; expr: string }>;
   created_at: string;
