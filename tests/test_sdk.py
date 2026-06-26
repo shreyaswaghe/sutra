@@ -645,3 +645,135 @@ def test_catalogue_dataframe_scoped_by_uuid_id_or_object(cat):
 def test_catalogue_dataframe_unknown_uuid_raises(cat):
     with pytest.raises(ValueError, match="not found"):
         cat.dataframe("sweep-does-not-exist")
+
+
+# ── Parameter + observable descriptions ───────────────────────────────────
+
+
+def test_create_sweep_accepts_parameter_descriptions(cat):
+    sw = cat.create_sweep(
+        "p_descs", {"alpha": [1], "seed": [1]},
+        observables=[Observable("result.x", dtype="scalar")],
+        parameter_descriptions={"alpha": "diffusion coeff", "seed": "RNG seed"},
+    )
+    row = cat._store.get_sweep(sw.id)
+    assert row.parameter_descriptions == {
+        "alpha": "diffusion coeff", "seed": "RNG seed",
+    }
+
+
+def test_create_sweep_default_descriptions_empty(cat):
+    sw = cat.create_sweep("no_descs", {"a": [1]},
+                          observables=[Observable("o", dtype="scalar")])
+    assert cat._store.get_sweep(sw.id).parameter_descriptions == {}
+
+
+def test_sweep_describe_parameter_sets_one(cat):
+    sw = cat.create_sweep("d1", {"a": [1], "b": [2]}, [])
+    sw.describe_parameter("a", "first")
+    assert cat._store.get_sweep(sw.id).parameter_descriptions == {"a": "first"}
+
+
+def test_sweep_describe_parameters_merges(cat):
+    sw = cat.create_sweep("d2", {"a": [1], "b": [2]}, [])
+    sw.describe_parameter("a", "first")
+    sw.describe_parameters({"b": "second", "a": "first-updated"})
+    assert cat._store.get_sweep(sw.id).parameter_descriptions == {
+        "a": "first-updated", "b": "second",
+    }
+
+
+def test_sweep_clear_parameter_descriptions(cat):
+    sw = cat.create_sweep(
+        "d3", {"a": [1]}, [],
+        parameter_descriptions={"a": "one"},
+    )
+    sw.clear_parameter_descriptions()
+    assert cat._store.get_sweep(sw.id).parameter_descriptions == {}
+
+
+def test_sweep_describe_observable_sweep_local(cat):
+    sw = cat.create_sweep(
+        "obs_local", {"a": [1]},
+        observables=[Observable("result.y", dtype="scalar")],
+    )
+    sw.describe_observable("result.y", "the y value")
+    obs = cat._store.get_observable_by_name(sw.id, "result.y")
+    assert obs.description == "the y value"
+
+
+def test_sweep_describe_observable_unknown_name_raises(cat):
+    sw = cat.create_sweep("obs_unk", {"a": [1]}, [])
+    with pytest.raises(ValueError, match="not visible"):
+        sw.describe_observable("result.ghost", "noop")
+
+
+def test_catalogue_describe_observable_catalogue_scoped(cat):
+    cat.declare_observables([Observable("result.z", dtype="scalar")])
+    cat.describe_observable("result.z", "shared z")
+    obs = cat._store.get_catalogue_observable(cat._id, "result.z")
+    assert obs.description == "shared z"
+
+
+def test_catalogue_describe_observable_unknown_raises(cat):
+    with pytest.raises(ValueError, match="not found"):
+        cat.describe_observable("result.never", "nope")
+
+
+# ── Staleness via the SDK (no _store leaks) ───────────────────────────────
+
+
+def test_catalogue_mark_stale_run_propagates(cat):
+    sw = cat.create_sweep(
+        "stale_run", {"a": [1]},
+        observables=[Observable("result.x", dtype="scalar")],
+    )
+    with sw.run(a=1) as r:
+        r.record("result.x", 1.0)
+    runs = cat._store.list_runs(sw.id)
+    n = cat.mark_stale(runs[0].uuid)
+    # At minimum the run itself; descendants depend on lineage edges.
+    assert n >= 1
+    assert cat._store.get_run(runs[0].id).is_stale
+
+
+def test_catalogue_mark_stale_no_propagate(cat):
+    sw = cat.create_sweep("ns", {"a": [1]},
+                          observables=[Observable("result.x", dtype="scalar")])
+    with sw.run(a=1) as r: r.record("result.x", 1.0)
+    runs = cat._store.list_runs(sw.id)
+    assert cat.mark_stale(runs[0].uuid, propagate=False) == 1
+
+
+def test_catalogue_clear_stale(cat):
+    sw = cat.create_sweep("cs", {"a": [1]},
+                          observables=[Observable("result.x", dtype="scalar")])
+    with sw.run(a=1) as r: r.record("result.x", 1.0)
+    run_uuid = cat._store.list_runs(sw.id)[0].uuid
+    cat.mark_stale(run_uuid, propagate=False)
+    assert cat.clear_stale(run_uuid) is True
+    assert cat._store.get_run_by_uuid(run_uuid).is_stale is False
+
+
+def test_catalogue_mark_stale_unknown_prefix(cat):
+    with pytest.raises(ValueError, match="unsupported UUID prefix"):
+        cat.mark_stale("weird-prefix-123")
+
+
+def test_catalogue_mark_stale_unknown_uuid(cat):
+    with pytest.raises(ValueError, match="not found"):
+        cat.mark_stale("run-does-not-exist")
+
+
+def test_catalogue_list_stale_starts_empty(cat):
+    assert cat.list_stale() == []
+
+
+def test_catalogue_list_stale_after_marking(cat):
+    sw = cat.create_sweep("ls", {"a": [1]},
+                          observables=[Observable("result.x", dtype="scalar")])
+    with sw.run(a=1) as r: r.record("result.x", 1.0)
+    run_uuid = cat._store.list_runs(sw.id)[0].uuid
+    cat.mark_stale(run_uuid, propagate=False)
+    rows = cat.list_stale()
+    assert any(r.get("uuid") == run_uuid for r in rows)

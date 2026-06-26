@@ -401,3 +401,60 @@ def test_llm_config_endpoint(client):
     serialized = str(body).lower()
     assert "sk-" not in serialized
     assert "secret" not in serialized or "***" in serialized or len(serialized) < 5000
+
+
+# ── /docs/api redirect ────────────────────────────────────────────────────
+
+
+def test_docs_api_redirects_to_trailing_slash(client):
+    """The mount only matches `/docs/api/…`; without the redirect the
+    bare `/docs/api` falls through to the SPA fallback and the React
+    router 404s. Verify the explicit 308 is in place."""
+    resp = client.get("/docs/api", follow_redirects=False)
+    assert resp.status_code == 308
+    assert resp.headers["location"].endswith("/docs/api/")
+
+
+# ── parameter_descriptions surface ────────────────────────────────────────
+
+
+def test_sweep_detail_returns_parameter_descriptions(client, populated_catalogue):
+    cat = populated_catalogue
+    sweep = cat._store.list_sweeps(cat._id)[0]
+    cat._store.update_sweep_parameter_descriptions(
+        sweep.id, {"Re": "Reynolds number, chord-based"},
+    )
+    body = client.get(f"/api/sweeps/{sweep.uuid}/detail").json()
+    assert body["sweep"]["parameter_descriptions"] == {
+        "Re": "Reynolds number, chord-based",
+    }
+
+
+# ── Store schema regression for the migration-nuke ────────────────────────
+
+
+def test_fresh_store_has_all_required_columns(tmp_path):
+    """The pre-UUID ALTER TABLE migration loop was deleted in 432aa90.
+    SQLModel.metadata.create_all must now produce every column the
+    code path expects — no half-built schema. Pins the regression that
+    would surface as 'no such column' on a fresh catalogue."""
+    import sqlite3
+    from sutra.core.store import Store
+
+    Store(tmp_path / "fresh.db")  # init + create_all
+
+    conn = sqlite3.connect(tmp_path / "fresh.db")
+    def cols(table: str) -> set[str]:
+        return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+    # Spot-check the columns that the deleted ALTER-TABLE list used to
+    # backfill — if any of these come back missing, the SQLModel
+    # definitions drifted and need updating.
+    assert {"uuid", "name", "description", "parameter_schema",
+            "parameter_descriptions", "tags", "user_vars"} <= cols("sweep")
+    assert {"uuid", "notes", "provenance", "bookmarked", "is_stale"} <= cols("run")
+    assert {"uuid", "stored", "abs_path"} <= cols("resource")
+    assert {"uuid", "catalogue_id", "sweep_id", "version"} <= cols("observable")
+    assert {"uuid", "resource_id", "is_stale"} <= cols("observablevalue")
+    assert {"uuid"} <= cols("catalogue")
+    assert {"is_stale"} <= cols("named_plot")
