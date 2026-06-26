@@ -52,7 +52,17 @@ def create_app(catalogue_path: str | Path) -> FastAPI:
 
 def _mount_api_docs(app: FastAPI) -> None:
     """Serve the pdoc-generated API reference under /docs/api when present.
-    Missing dir just means the docs haven't been built yet — no error."""
+    Missing dir just means the docs haven't been built yet — no error.
+
+    Also redirects the no-trailing-slash form to the canonical /docs/api/ —
+    otherwise that path falls through to the SPA catch-all and the React
+    router 404s on it."""
+    from fastapi.responses import RedirectResponse
+
+    @app.get("/docs/api", include_in_schema=False)
+    def _docs_api_redirect():
+        return RedirectResponse("/docs/api/", status_code=308)
+
     if not _DOCS_API.is_dir():
         return
     app.mount("/docs/api", StaticFiles(directory=_DOCS_API, html=True), name="api-docs")
