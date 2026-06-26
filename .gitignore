@@ -1,3 +1,6 @@
+# Working notes / design drafts — kept local, never in the repo.
+plans/
+
 # Python
 __pycache__/
 *.py[cod]

@@ -40,8 +40,7 @@ const KIND_OPTIONS: { value: PlotKind; label: string }[] = [
 
 const MAX_EXTRA_YS = 3;
 // Heights tuned so even S is comfortably readable on its own — each card is
-// a standalone figure with chrome, not a trellis cell. Real facet/subplot
-// support is tracked in plans/ui_delight_ideas.md.
+// a standalone figure with chrome, not a trellis cell.
 const HEIGHT_PX: Record<NonNullable<PlotConfig["height"]>, number> = {
   S: 260,
   M: 340,
