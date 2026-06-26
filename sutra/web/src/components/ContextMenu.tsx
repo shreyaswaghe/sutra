@@ -230,26 +230,74 @@ export function openInNewTab(href: string) {
 }
 
 /** Copy a string to the clipboard with a graceful fallback for older
- *  browsers / non-secure contexts where navigator.clipboard is unavailable. */
+ *  browsers / non-secure contexts where navigator.clipboard is unavailable.
+ *  On success, fires a tiny accent-coloured spark animation at the cursor
+ *  so the user sees confirmation without a toast / banner. */
 export async function copyToClipboard(text: string): Promise<void> {
+  let ok = false;
   if (navigator.clipboard && window.isSecureContext) {
     try {
       await navigator.clipboard.writeText(text);
-      return;
+      ok = true;
     } catch {
-      // fall through
+      // fall through to legacy path
     }
   }
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.focus();
-  ta.select();
-  try {
-    document.execCommand("copy");
-  } finally {
-    ta.remove();
+  if (!ok) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    try { ok = document.execCommand("copy"); } finally { ta.remove(); }
+  }
+  if (ok) sparkAtCursor();
+}
+
+// ── Spark animation ────────────────────────────────────────────────────────
+//
+// Tracks the last cursor position via a single passive mousemove listener
+// at module load. copyToClipboard fires `sparkAtCursor()` on success — a
+// short radial burst of accent-coloured particles via Web Animations API
+// (no React, no CSS dependency, no library).
+
+let _lastX = 0;
+let _lastY = 0;
+if (typeof window !== "undefined") {
+  window.addEventListener(
+    "mousemove",
+    (e) => { _lastX = e.clientX; _lastY = e.clientY; },
+    { passive: true },
+  );
+}
+
+function sparkAtCursor() {
+  if (typeof document === "undefined") return;
+  const N = 8;
+  const R = 28;
+  const accent = `hsl(${getComputedStyle(document.documentElement)
+                       .getPropertyValue("--accent").trim()})`;
+  for (let i = 0; i < N; i++) {
+    const angle = (i / N) * 2 * Math.PI + (Math.PI / N);
+    const dx = Math.cos(angle) * R;
+    const dy = Math.sin(angle) * R;
+    const p = document.createElement("div");
+    p.style.cssText = (
+      "position:fixed;" +
+      `left:${_lastX - 3}px;top:${_lastY - 3}px;` +
+      "width:6px;height:6px;border-radius:50%;" +
+      `background:${accent};pointer-events:none;z-index:9999;`
+    );
+    document.body.appendChild(p);
+    const anim = p.animate(
+      [
+        { transform: "translate(0,0) scale(1)",                       opacity: 1 },
+        { transform: `translate(${dx}px, ${dy}px) scale(0.35)`,       opacity: 0 },
+      ],
+      { duration: 450, easing: "cubic-bezier(.2,.7,.3,1)" },
+    );
+    anim.onfinish = () => p.remove();
   }
 }
