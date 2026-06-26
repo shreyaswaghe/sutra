@@ -7,10 +7,19 @@ import { cn } from "@/lib/utils";
 import { ImageLightbox } from "@/components/ImageLightbox";
 
 /** Read + write the visual-comparison slice of the sweep page's URL state.
- *  See ArrayOverlayPlot for the matching pattern on its own slice. */
+ *  See ArrayOverlayPlot for the matching pattern on its own slice.
+ *  `strict: false` lets the hook tolerate being rendered from non-sweep
+ *  routes (promoted plots, lightbox embeds) without TanStack throwing
+ *  "Could not find an active match". */
 function useVizSearch() {
-  const search = useSearch({ from: "/sweeps/$sweepUuid" });
-  const navigate = useNavigate({ from: "/sweeps/$sweepUuid" });
+  const search = (useSearch({ strict: false }) ?? {}) as {
+    vizObs?: string;
+    vizRow?: string;
+    vizCol?: string;
+    vizSlices?: Record<string, string | null>;
+    vizFrame?: number;
+  };
+  const navigate = useNavigate();
   const set = (patch: Partial<{
     vizObs: string | undefined;
     vizRow: string | undefined;
@@ -18,7 +27,12 @@ function useVizSearch() {
     vizSlices: Record<string, string | null> | undefined;
     vizFrame: number | undefined;
   }>) => {
-    navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false });
+    navigate({
+      to: ".",
+      search: (prev: Record<string, unknown>) => ({ ...prev, ...patch }),
+      replace: true,
+      resetScroll: false,
+    });
   };
   return { search, set };
 }

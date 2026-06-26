@@ -261,6 +261,38 @@ re-harvest to clear.
 
 ---
 
+## URLs are the view
+
+Every page's interactive state — sort, filter, column visibility,
+visual-comparison axes, scrubber frame, study scope, comparison ghost
+— lives in the URL. Copy a URL, send it to a colleague, and they see
+your exact view. Refresh the page, you get the same view back. Hit
+back/forward, you walk view history rather than navigation history.
+
+What's encoded per page:
+
+| Route | Search params |
+|---|---|
+| `/` (home) | `q`, `filter` (all / stale / running / failed / completed), `view` (flat / grouped), `sortCol`, `sortDir`, `study`, `density`, `hide` |
+| `/sweeps/$uuid` | `density`, `hide`, `arrHide`, `arrColor`, `arrLog`, `vizObs`, `vizRow`, `vizCol`, `vizSlices`, `vizFrame` |
+| `/runs/$uuid` | `sortBy`, `sortDesc`, `filter` (these walk prev/next through the sweep's current sort) |
+| `/resources` | `sweep`, `study`, `type`, `q`, `density`, `hide` |
+| `/plots/$id` | `ghost` (JSON-encoded comparison overlay) |
+
+Every schema is hand-validated in `router.tsx` — unparseable values
+fall back to defaults instead of throwing, so a URL with garbage in
+one field still loads.
+
+Two implications worth keeping in mind:
+
+- **Sharing is free**: "the sweep page sorted by `result.Cd` desc with
+  Re hidden" is one URL — paste it into chat, no screenshot needed.
+- **The LLM assistant edits the URL**: `set_filter` and `select_runs`
+  tools update these params via dispatched events. The change shows
+  up in the URL bar and is undoable via browser back.
+
+---
+
 ## Where to go from here
 
 - **CLI reference**: [`docs/cli.md`](cli.md)

@@ -2,10 +2,20 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 
 /** Shared hook: read+write the array-overlay slice of the sweep URL.
- *  Per-obs color and log are keyed by observable name. */
+ *  Per-obs color and log are keyed by observable name.
+ *
+ *  `strict: false` so the hook tolerates rendering from contexts where
+ *  the current route isn't /sweeps/$sweepUuid — this component is reused
+ *  on /plots/$plotId for promoted array_overlay plots, and without the
+ *  opt-out TanStack throws "Could not find an active match" the moment
+ *  the user promotes from a sweep page into a plot page. */
 function useArrayUrl() {
-  const search = useSearch({ from: "/sweeps/$sweepUuid" });
-  const navigate = useNavigate({ from: "/sweeps/$sweepUuid" });
+  const search = (useSearch({ strict: false }) ?? {}) as {
+    arrHide?: string[];
+    arrColor?: Record<string, string>;
+    arrLog?: Record<string, boolean>;
+  };
+  const navigate = useNavigate();
   const set = (
     patch: Partial<{
       arrHide: string[] | undefined;
@@ -14,7 +24,8 @@ function useArrayUrl() {
     }>,
   ) =>
     navigate({
-      search: (prev) => ({ ...prev, ...patch }),
+      to: ".",
+      search: (prev: Record<string, unknown>) => ({ ...prev, ...patch }),
       replace: true,
       resetScroll: false,
     });

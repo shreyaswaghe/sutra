@@ -138,6 +138,13 @@ scalars / images out of attached resource files.
   catalogue. Use `@<thing>` to mention sweeps / runs / plots /
   resources by name; it resolves to UUIDs and reads the data.
 
+Every page's state — sort, filter, column visibility, visual-grid axes
+— lives in the URL. Copy the URL, send it to a colleague, they see
+your exact view. The assistant edits these params too, so its
+suggestions are undoable via browser back. See
+[`docs/concepts.md#urls-are-the-view`](docs/concepts.md#urls-are-the-view)
+for the full schema per page.
+
 ### Keyboard
 
 | Key | Action |
