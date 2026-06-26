@@ -1133,13 +1133,11 @@ def list_stale_artifacts(kind: str | None = None):
 class CreateNamedPlotRequest(BaseModel):
     name: str
     config: dict
-    sweep_id: int | None = None    # initial source (the sweep it was promoted from)
 
 
 class UpdateNamedPlotRequest(BaseModel):
     name: str | None = None
     config: dict | None = None
-    sweep_ids: list[int] | None = None    # replace source list
 
 
 def _column_visible_to_sweep(col_key: str, sweep) -> bool:
@@ -1226,8 +1224,8 @@ def list_named_plots_route():
 
 @router.post("/named-plots")
 def create_named_plot_route(req: CreateNamedPlotRequest):
-    """Create a named plot. sweep_id is informational (the sweep this plot was
-    promoted from) — actual sources are auto-derived from column visibility."""
+    """Create a named plot. Sources are auto-derived from column visibility
+    (config.sweep_uuids = null → every catalogue sweep; list → curated)."""
     if _catalogue_id is None:
         raise HTTPException(404, "No catalogue bound")
     plot = _store.create_named_plot(_catalogue_id, req.name, req.config)
@@ -1329,8 +1327,6 @@ def update_named_plot_route(uuid: str, req: UpdateNamedPlotRequest):
             bookmarked=plot.bookmarked,
             uuid=plot.uuid,
         )
-    # req.sweep_ids is legacy — sources are driven by config.sweep_uuids
-    # (null = auto across all catalogue sweeps, list = curated picks).
     return _serialize_named_plot(_store.get_named_plot(uuid))
 
 

@@ -29,10 +29,13 @@ class LLMConfig:
 
           - openai      → api.openai.com/v1, default model gpt-4o-mini,
                           api_key from OPENAI_API_KEY.
+          - anthropic   → api.anthropic.com/v1, default model
+                          claude-sonnet-4-6, api_key from
+                          ANTHROPIC_API_KEY. Uses Anthropic's OpenAI-
+                          compatible endpoint.
           - openrouter  → openrouter.ai/api/v1, default model
                           anthropic/claude-3.5-sonnet, api_key from
-                          OPENROUTER_API_KEY. Use this to drive Claude
-                          (or any provider) through the same OpenAI SDK.
+                          OPENROUTER_API_KEY.
           - ollama      → localhost:11434/v1 (the existing default).
         """
         cfg = cls()
@@ -55,6 +58,10 @@ class LLMConfig:
             cfg.base_url = "https://api.openai.com/v1"
             cfg.model    = cfg.model if cfg.model != "qwen2.5:3b" else "gpt-4o-mini"
             cfg.api_key  = os.environ.get("OPENAI_API_KEY", "") or cfg.api_key
+        elif provider == "anthropic":
+            cfg.base_url = "https://api.anthropic.com/v1"
+            cfg.model    = cfg.model if cfg.model != "qwen2.5:3b" else "claude-sonnet-4-6"
+            cfg.api_key  = os.environ.get("ANTHROPIC_API_KEY", "") or cfg.api_key
         elif provider == "openrouter":
             cfg.base_url = "https://openrouter.ai/api/v1"
             cfg.model    = cfg.model if cfg.model != "qwen2.5:3b" else "anthropic/claude-3.5-sonnet"

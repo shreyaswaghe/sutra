@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 from sqlalchemy import text
 from sqlmodel import Session, SQLModel, col, create_engine, select
@@ -40,132 +39,12 @@ class Store:
             f"sqlite:///{db_path}",
             connect_args={"check_same_thread": False},
         )
-        # WAL mode allows concurrent readers + one writer — safe under parallel job execution
+        # WAL mode allows concurrent readers + one writer — safe under
+        # parallel job execution.
         with self.engine.begin() as conn:
             conn.execute(text("PRAGMA journal_mode=WAL"))
             conn.execute(text("PRAGMA synchronous=NORMAL"))
         SQLModel.metadata.create_all(self.engine)
-        # Forward migrations: add columns that may be absent in older DBs
-        with self.engine.begin() as conn:
-            for ddl in [
-                "ALTER TABLE resource ADD COLUMN stored BOOLEAN NOT NULL DEFAULT 1",
-                "ALTER TABLE resource ADD COLUMN abs_path TEXT",
-                "ALTER TABLE run ADD COLUMN notes TEXT",
-                "ALTER TABLE run ADD COLUMN provenance JSON",
-                "ALTER TABLE run ADD COLUMN uuid TEXT",
-                "ALTER TABLE resource ADD COLUMN uuid TEXT",
-                "ALTER TABLE sweep ADD COLUMN uuid TEXT",
-                "ALTER TABLE run ADD COLUMN bookmarked BOOLEAN DEFAULT 0",
-                "ALTER TABLE catalogue ADD COLUMN uuid TEXT",
-                "ALTER TABLE observable ADD COLUMN uuid TEXT",
-                "ALTER TABLE observablevalue ADD COLUMN uuid TEXT",
-                "ALTER TABLE observablevalue ADD COLUMN resource_id INTEGER REFERENCES resource(id)",
-                "ALTER TABLE sweep ADD COLUMN user_vars JSON NOT NULL DEFAULT '[]'",
-                "ALTER TABLE run ADD COLUMN is_stale BOOLEAN NOT NULL DEFAULT 0",
-                "ALTER TABLE observablevalue ADD COLUMN is_stale BOOLEAN NOT NULL DEFAULT 0",
-                "ALTER TABLE named_plot ADD COLUMN is_stale BOOLEAN NOT NULL DEFAULT 0",
-                "ALTER TABLE sweep ADD COLUMN parameter_descriptions JSON NOT NULL DEFAULT '{}'",
-            ]:
-                try:
-                    conn.execute(text(ddl))
-                except Exception:
-                    pass
-        # Backfill UUIDs for rows created before this migration
-        with self.engine.begin() as conn:
-            for table, prefix in (
-                ("run", "run"), ("resource", "resource"), ("sweep", "sweep"),
-                ("catalogue", "cat"), ("observable", "obs"),
-                ("observablevalue", "obsval"),
-            ):
-                rows = conn.execute(
-                    text(f"SELECT id FROM {table} WHERE uuid IS NULL")
-                ).fetchall()
-                for (row_id,) in rows:
-                    conn.execute(
-                        text(f"UPDATE {table} SET uuid = :uuid WHERE id = :id"),
-                        {"uuid": f"{prefix}-{uuid4()}", "id": row_id},
-                    )
-        # Backfill artifact_edge rows from pre-lineage data. Idempotent via the
-        # unique constraint on (parent_kind, parent_id, child_kind, child_id, relation).
-        self._backfill_lineage_edges()
-        # Phase 1: catalogue-scoped observables. Rebuild observable table to make
-        # sweep_id nullable, add catalogue_id + version, and a uniqueness constraint.
-        self._migrate_observable_table()
-
-    def _migrate_observable_table(self) -> None:
-        """Rebuild observable table for catalogue-scoped observables.
-
-        Adds catalogue_id (NOT NULL), makes sweep_id nullable, adds version
-        (default 1), adds UNIQUE(catalogue_id, sweep_id, name, version).
-        No-op if the table is already at the new schema or has just been freshly
-        created by SQLModel.metadata.create_all (in which case it already has
-        catalogue_id and version).
-        """
-        with self.engine.begin() as conn:
-            cols = {
-                row[1] for row in conn.execute(text("PRAGMA table_info(observable)")).fetchall()
-            }
-            if not cols:
-                return  # No observable table yet (shouldn't happen; create_all runs first)
-            if "catalogue_id" in cols and "version" in cols:
-                return  # Already on the new schema
-
-            conn.execute(text("PRAGMA foreign_keys = OFF"))
-            conn.execute(text("""
-                CREATE TABLE observable_new (
-                    id INTEGER PRIMARY KEY,
-                    uuid TEXT,
-                    catalogue_id INTEGER NOT NULL REFERENCES catalogue(id),
-                    sweep_id INTEGER REFERENCES sweep(id),
-                    name TEXT NOT NULL,
-                    stage TEXT NOT NULL DEFAULT 'result',
-                    dtype TEXT NOT NULL,
-                    unit TEXT,
-                    description TEXT,
-                    version INTEGER NOT NULL DEFAULT 1,
-                    UNIQUE(catalogue_id, sweep_id, name, version)
-                )
-            """))
-            conn.execute(text("""
-                INSERT INTO observable_new (id, uuid, catalogue_id, sweep_id, name, stage, dtype, unit, description, version)
-                SELECT o.id, o.uuid, s.catalogue_id, o.sweep_id, o.name, o.stage, o.dtype, o.unit, o.description, 1
-                FROM observable o
-                JOIN sweep s ON s.id = o.sweep_id
-            """))
-            conn.execute(text("DROP TABLE observable"))
-            conn.execute(text("ALTER TABLE observable_new RENAME TO observable"))
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_observable_uuid ON observable(uuid)"))
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_observable_catalogue_id ON observable(catalogue_id)"))
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_observable_sweep_id ON observable(sweep_id)"))
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_observable_version ON observable(version)"))
-            conn.execute(text("PRAGMA foreign_keys = ON"))
-
-    def _backfill_lineage_edges(self) -> None:
-        with self.engine.begin() as conn:
-            # produced: run → resource (every Resource with a producing run_id)
-            conn.execute(text(
-                """
-                INSERT OR IGNORE INTO artifact_edge
-                    (uuid, parent_kind, parent_id, child_kind, child_id, relation, name, role, created_at)
-                SELECT
-                    'edge-' || lower(hex(randomblob(16))),
-                    'run', r.run_id, 'resource', r.id, :rel, r.name, NULL, CURRENT_TIMESTAMP
-                FROM resource r
-                WHERE r.run_id IS NOT NULL
-                """
-            ), {"rel": EDGE_PRODUCED})
-            # extracted_from: resource → observable_value (every ObservableValue with a backing resource)
-            conn.execute(text(
-                """
-                INSERT OR IGNORE INTO artifact_edge
-                    (uuid, parent_kind, parent_id, child_kind, child_id, relation, name, role, created_at)
-                SELECT
-                    'edge-' || lower(hex(randomblob(16))),
-                    'resource', ov.resource_id, 'observable_value', ov.id, :rel, NULL, NULL, CURRENT_TIMESTAMP
-                FROM observablevalue ov
-                WHERE ov.resource_id IS NOT NULL
-                """
-            ), {"rel": EDGE_EXTRACTED_FROM})
 
     def session(self) -> Session:
         return Session(self.engine)
