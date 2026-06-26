@@ -1,6 +1,10 @@
 import { Link, useNavigate as useRouterNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRunDetail, useLineageWalk } from "@/lib/queries";
+import { isTypingTarget } from "@/lib/keyboard";
+import { copyToClipboard } from "@/components/ContextMenu";
+import { useDialog } from "@/lib/dialog";
 import { StatusDot } from "@/components/StatusDot";
 import { CopyButton } from "@/components/CopyButton";
 import type { ArtifactEdgeRow, ArtifactKind, LineageEdge, Resource, Run, RunNav, RunValue, Study, Sweep } from "@/lib/api";
@@ -22,6 +26,57 @@ export function RunDetailPage() {
     sortDesc: search.sortDesc,
     filter: search.filter,
   });
+  const navigate = useRouterNavigate({ from: "/runs/$runUuid" });
+  const qc       = useQueryClient();
+  const dialog   = useDialog();
+
+  // Keyboard navigation between siblings + a few per-run actions.
+  // Bookmark routes through the LLM tool endpoint (same canonical surface
+  // used by the chat assistant); copy goes to the clipboard.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod) return;
+      if (!data) return;
+      const nav = data.nav;
+      if ((e.key === "j" || e.key === "ArrowRight") && nav?.next_uuid) {
+        e.preventDefault();
+        navigate({
+          to: "/runs/$runUuid",
+          params: { runUuid: nav.next_uuid },
+          search: search as never,
+        });
+        return;
+      }
+      if ((e.key === "k" || e.key === "ArrowLeft") && nav?.prev_uuid) {
+        e.preventDefault();
+        navigate({
+          to: "/runs/$runUuid",
+          params: { runUuid: nav.prev_uuid },
+          search: search as never,
+        });
+        return;
+      }
+      if (e.key === "c") {
+        e.preventDefault();
+        copyToClipboard(runUuid);
+        return;
+      }
+      if (e.key === "b") {
+        e.preventDefault();
+        fetch("/api/llm/tool", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: "bookmark_run",
+                                 args: { run_uuid: runUuid } }),
+        }).then(() => qc.invalidateQueries({ queryKey: ["run", runUuid, "detail"] }));
+        return;
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [data, navigate, search, runUuid, qc, dialog]);
 
   if (isLoading) {
     return <div className="eyebrow text-ink-fade py-12">loading run…</div>;

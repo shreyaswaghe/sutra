@@ -1,9 +1,10 @@
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { lazy, Suspense, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNamedPlot } from "@/lib/queries";
 import { CopyButton } from "@/components/CopyButton";
 import { useDialog } from "@/lib/dialog";
+import { isTypingTarget } from "@/lib/keyboard";
 import { buildColumnOptions, type PlotConfig } from "@/lib/plot";
 import { api, type NamedPlotDetail } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -136,6 +137,34 @@ export function PlotDetailPage() {
       navigate({ to: "/plots" });
     } catch {}
   }
+
+  // Page-level shortcuts — e for editor, r for re-render, ⌘D for delete.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        onDelete();
+        return;
+      }
+      if (mod) return;
+      if (e.key === "e") {
+        e.preventDefault();
+        navigate({ to: "/plots/$plotId/edit", params: { plotId } });
+        return;
+      }
+      if (e.key === "r") {
+        e.preventDefault();
+        // Re-render = invalidate the cached PNG/data so it refetches.
+        qc.invalidateQueries({ queryKey: ["named-plots", plotId] });
+        return;
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, plotId]);
 
   async function setPool(nextSweepUuids: string[] | null) {
     if (!data) return;

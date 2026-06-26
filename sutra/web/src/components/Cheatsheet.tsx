@@ -12,10 +12,35 @@ const ROWS: Row[] = [
   { keys: fmtShortcut("b"), desc: "Toggle left pane" },
   { keys: "?",              desc: "Show this cheatsheet" },
   { keys: "Esc",            desc: "Close overlay / popup" },
+
+  { section: "Run table (sweep detail)" },
+  { keys: "j  /  k",        desc: "Move row focus down / up" },
+  { keys: "↵",              desc: "Open the focused run" },
+  { keys: `${MOD_KEY} ↵`,   desc: "Open in new tab" },
+  { keys: "G",              desc: "Jump to last row" },
+  { keys: "/",              desc: "Focus the search box" },
+  { keys: "b",              desc: "Toggle bookmark on the focused run" },
+
+  { section: "Run detail" },
+  { keys: "j  /  →",        desc: "Next run (in current sort)" },
+  { keys: "k  /  ←",        desc: "Previous run" },
+  { keys: "c",              desc: "Copy run UUID" },
+  { keys: "b",              desc: "Toggle bookmark" },
+
+  { section: "Plot detail" },
+  { keys: "e",              desc: "Open the full editor" },
+  { keys: "r",              desc: "Re-render (refetch)" },
+  { keys: fmtShortcut("d"), desc: "Delete this plot" },
+
   { section: "Code-plot editor" },
   { keys: `${MOD_KEY} ↵`,   desc: "Run preview" },
   { keys: fmtShortcut("s"), desc: "Save" },
   { keys: "Tab",            desc: "Autocomplete · accept · indent" },
+  { keys: `${MOD_KEY} /`,   desc: "Toggle comment (CodeMirror default)" },
+
+  { section: "Assistant (when open)" },
+  { keys: `${MOD_KEY} ⇧ N`, desc: "Start a new chat" },
+  { keys: fmtShortcut("s"), desc: "Save the current chat as a session" },
 ];
 
 export function Cheatsheet({
@@ -43,7 +68,7 @@ export function Cheatsheet({
       <div
         role="dialog"
         aria-label="Keyboard shortcuts"
-        className="bg-paper border border-rule p-6 max-w-md w-full mx-4 shadow-2xl"
+        className="bg-paper border border-rule p-6 max-w-md w-full mx-4 shadow-2xl max-h-[85vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="eyebrow mb-4">keyboard shortcuts</div>

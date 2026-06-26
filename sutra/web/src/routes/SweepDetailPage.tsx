@@ -1,6 +1,8 @@
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { isTypingTarget } from "@/lib/keyboard";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSweepDetail } from "@/lib/queries";
 import { StatusBar } from "@/components/StatusBar";
 import { StatusDot } from "@/components/StatusDot";
@@ -343,6 +345,7 @@ function RunsTable({
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<RunFilterKind>("all");
   const [selectedRunUuids, setSelectedRunUuids] = useState<Set<string>>(new Set());
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   // LLM action tools dispatch these custom events. set_filter writes the
   // search box; select_runs highlights matching rows.
@@ -529,9 +532,10 @@ function RunsTable({
         <div className="flex items-center border border-rule h-7 px-2 mono text-[12px] w-72 ml-2 focus-within:border-accent transition-colors">
           <span className="text-ink-fade mr-2">/</span>
           <input
+            ref={searchInputRef}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="search runs by param, value, uuid…"
+            placeholder="search runs by param, value, uuid…  (press / to focus)"
             className="bg-transparent outline-none flex-1 placeholder:text-ink-fade text-ink"
           />
           {search && (
@@ -595,6 +599,7 @@ function RunsTable({
         density={density}
         runNavSearch={runNavSearch}
         selectedRunUuids={selectedRunUuids}
+        searchInputRef={searchInputRef}
       />
     </section>
   );
@@ -619,6 +624,7 @@ function VirtualizedRunsTable({
   sorted, sort, clickHeader,
   visibleParams, visibleScalars, headerCopy,
   ranges, py, density, runNavSearch, selectedRunUuids,
+  searchInputRef,
 }: {
   sorted: RunRow[];
   sort: SortState;
@@ -631,10 +637,15 @@ function VirtualizedRunsTable({
   density: TableDensity;
   runNavSearch: Record<string, unknown>;
   selectedRunUuids: Set<string>;
+  searchInputRef: React.RefObject<HTMLInputElement | null>;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const colCount = 3 + visibleParams.length + visibleScalars.length;
   const estimateSize = ROW_HEIGHT_PX[density];
+  const navigate = useNavigate();
+  const qc       = useQueryClient();
+
+  const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
 
   const virtualizer = useVirtualizer({
     count: sorted.length,
@@ -646,6 +657,88 @@ function VirtualizedRunsTable({
   const total = virtualizer.getTotalSize();
   const padTop    = items.length ? items[0].start : 0;
   const padBottom = items.length ? total - items[items.length - 1].end : 0;
+
+  // Keep the focused index in-bounds when the sorted list changes
+  // (sort, filter, density flip, etc.).
+  useEffect(() => {
+    if (focusedIdx !== null && focusedIdx >= sorted.length) {
+      setFocusedIdx(sorted.length ? sorted.length - 1 : null);
+    }
+  }, [sorted.length, focusedIdx]);
+
+  // Scroll the focused row into view (virtualizer handles overscan).
+  useEffect(() => {
+    if (focusedIdx === null) return;
+    virtualizer.scrollToIndex(focusedIdx, { align: "auto" });
+  }, [focusedIdx, virtualizer]);
+
+  // Keyboard navigation — j/k row movement, Enter to open, G to bottom,
+  // / to focus the search box, b to toggle bookmark on the focused row.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key !== "Enter") return;       // leave global mod-shortcuts alone
+
+      if (e.key === "j" || e.key === "ArrowDown") {
+        if (!sorted.length) return;
+        e.preventDefault();
+        setFocusedIdx((i) => Math.min(sorted.length - 1, (i ?? -1) + 1));
+        return;
+      }
+      if (e.key === "k" || e.key === "ArrowUp") {
+        if (!sorted.length) return;
+        e.preventDefault();
+        setFocusedIdx((i) => Math.max(0, (i ?? 1) - 1));
+        return;
+      }
+      if (e.key === "G" && !mod) {
+        if (!sorted.length) return;
+        e.preventDefault();
+        setFocusedIdx(sorted.length - 1);
+        return;
+      }
+      if (e.key === "Enter" && focusedIdx !== null) {
+        const r = sorted[focusedIdx];
+        if (!r) return;
+        e.preventDefault();
+        if (mod) {
+          openInNewTab(`/runs/${r.uuid}`);
+        } else {
+          navigate({
+            to: "/runs/$runUuid",
+            params: { runUuid: r.uuid },
+            search: runNavSearch as never,
+          });
+        }
+        return;
+      }
+      if (e.key === "/" && !mod) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+      if (e.key === "b" && focusedIdx !== null && !mod) {
+        const r = sorted[focusedIdx];
+        if (!r) return;
+        e.preventDefault();
+        // Reuse the LLM tool dispatch endpoint — it's the one canonical
+        // surface for bookmark_run, and it handles the toggle + emits
+        // the right invalidate keys server-side.
+        fetch("/api/llm/tool", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ name: "bookmark_run",
+                                 args: { run_uuid: r.uuid } }),
+        }).then(() => qc.invalidateQueries({ queryKey: ["sweep"] }));
+        return;
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sorted, focusedIdx, navigate, runNavSearch, searchInputRef, qc]);
+
+  const focusedUuid = focusedIdx !== null ? sorted[focusedIdx]?.uuid : null;
 
   return (
     <div
@@ -728,6 +821,7 @@ function VirtualizedRunsTable({
                     py={py}
                     navSearch={runNavSearch}
                     selected={selectedRunUuids.has(r.uuid)}
+                    focused={r.uuid === focusedUuid}
                   />
                 );
               })}
@@ -755,6 +849,7 @@ function RunRow({
   py,
   navSearch,
   selected,
+  focused,
 }: {
   run: RunRow;
   paramKeys: string[];
@@ -763,6 +858,7 @@ function RunRow({
   py: string;
   navSearch: Record<string, unknown>;
   selected?: boolean;
+  focused?: boolean;
 }) {
   const navigate = useNavigate();
   // Same nav params as in-app clicks, but rendered as a query string for the
@@ -824,6 +920,9 @@ function RunRow({
           "hover:bg-paper-2/60 transition-colors",
           run.is_stale && "bg-accent-tint/30",
           selected && "ring-1 ring-accent ring-inset bg-accent-tint/50",
+          // Keyboard-focused row gets a stronger tint than hover — distinct
+          // from selected (multi-select, which adds the accent ring).
+          focused && "bg-paper-2",
         )}
       >
         <td className="px-3 text-center text-ink-fade">

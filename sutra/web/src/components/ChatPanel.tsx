@@ -11,6 +11,7 @@ import { broadcastInvalidate } from "@/lib/broadcast";
 import { MentionPopup, type MentionCandidate } from "@/components/MentionPopup";
 import { cn } from "@/lib/utils";
 import { useDialog } from "@/lib/dialog";
+import { isTypingTarget } from "@/lib/keyboard";
 import "katex/dist/katex.min.css";
 
 /**
@@ -435,6 +436,36 @@ export function ChatPanel({
       await dialog.alert(`Delete failed: ${e}`, { tone: "danger" });
     }
   }, [sessionUuid, sessionName, refreshSessions, dialog]);
+
+  // Chat-panel global shortcuts. Cmd-Shift-N → new chat,
+  // Cmd-S → save / save-as session. Mounted only when the panel is open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      // Cmd-Shift-N — new chat. Skip if typing in another input on the page;
+      // the chat textarea is allowed (we intercept there too).
+      if (e.shiftKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        newChat();
+        return;
+      }
+      if (e.key.toLowerCase() === "s") {
+        // Don't fight a CodeMirror Cmd-S inside the code editor.
+        if (isTypingTarget(e.target)) return;
+        e.preventDefault();
+        if (sessionUuid) {
+          // Already a saved session — re-save / rename via prompt is the
+          // closest analogue. Fire renameSession only if user explicitly
+          // wants it; for now, no-op (the session auto-persists).
+          return;
+        }
+        saveAs();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [newChat, saveAs, sessionUuid]);
 
   const loadSession = useCallback(async (uuid: string) => {
     if (msgs.length > 0 && !sessionUuid &&

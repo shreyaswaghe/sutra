@@ -9,6 +9,7 @@ import { LeftPane } from "@/components/LeftPane";
 import { useSplitter } from "@/lib/useSplitter";
 import { fmtShortcut, MOD_KEY } from "@/lib/platform";
 import { DialogProvider } from "@/lib/dialog";
+import { isTypingTarget } from "@/lib/keyboard";
 
 // ChatPanel pulls in markdown + katex + codemirror autocomplete — heavy.
 // Defer it until the user actually opens the panel so the home page
@@ -16,19 +17,6 @@ import { DialogProvider } from "@/lib/dialog";
 const ChatPanel = lazy(() =>
   import("@/components/ChatPanel").then((m) => ({ default: m.ChatPanel })),
 );
-
-/** True when the active element is a text-entry control where shortcuts
- *  like `?` would otherwise eat the user's typed characters. */
-function isTypingTarget(t: EventTarget | null): boolean {
-  if (!(t instanceof HTMLElement)) return false;
-  const tag = t.tagName;
-  return (
-    tag === "INPUT" ||
-    tag === "TEXTAREA" ||
-    tag === "SELECT" ||
-    t.isContentEditable
-  );
-}
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [chatOpen,    setChatOpen]    = useState(false);
