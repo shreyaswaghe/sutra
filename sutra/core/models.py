@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Optional
+
 from uuid import uuid4
 
 
@@ -99,20 +99,20 @@ EDGE_PLOTTED_FROM   = "plotted_from"      # (run|observable_value) → named_plo
 
 
 class Catalogue(SQLModel, table=True):
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     uuid: str = Field(default_factory=_new_catalogue_uuid, index=True)
     name: str = Field(index=True)
-    description: Optional[str] = None
+    description: str | None = None
     root_path: str = Field(unique=True)
     created_at: datetime = Field(default_factory=_utcnow)
 
 
 class Sweep(SQLModel, table=True):
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     uuid: str = Field(default_factory=_new_sweep_uuid, index=True)
     catalogue_id: int = Field(foreign_key="catalogue.id", index=True)
     name: str = Field(index=True)
-    description: Optional[str] = None
+    description: str | None = None
     parameter_schema: dict = Field(default_factory=dict, sa_column=Column(JSON))
     tags: dict = Field(default_factory=dict, sa_column=Column(JSON))
     # list of {"name": str, "expr": str} — user-defined derived variables
@@ -121,17 +121,17 @@ class Sweep(SQLModel, table=True):
 
 
 class Observable(SQLModel, table=True):
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     uuid: str = Field(default_factory=_new_observable_uuid, index=True)
     catalogue_id: int = Field(foreign_key="catalogue.id", index=True)
     # NULL → catalogue-scoped (sweeps subscribe via SweepObservable).
     # Non-null → sweep-local (legacy and one-off observables).
-    sweep_id: Optional[int] = Field(default=None, foreign_key="sweep.id", index=True)
+    sweep_id: int | None = Field(default=None, foreign_key="sweep.id", index=True)
     name: str
     stage: str = "result"
     dtype: ObservableDtype = Field(default=ObservableDtype.scalar)
-    unit: Optional[str] = None
-    description: Optional[str] = None
+    unit: str | None = None
+    description: str | None = None
     version: int = Field(default=1, index=True)
 
     __table_args__ = (
@@ -150,35 +150,35 @@ class SweepObservable(SQLModel, table=True):
 
 
 class Run(SQLModel, table=True):
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     uuid: str = Field(default_factory=_new_run_uuid, index=True)
     sweep_id: int = Field(foreign_key="sweep.id", index=True)
     parameters: dict = Field(default_factory=dict, sa_column=Column(JSON))
     status: RunStatus = Field(default=RunStatus.pending)
-    started_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
     tags: dict = Field(default_factory=dict, sa_column=Column(JSON))
-    notes: Optional[str] = None
+    notes: str | None = None
     bookmarked: bool = Field(default=False)
-    provenance: Optional[dict] = Field(default=None, sa_column=Column(JSON))
+    provenance: dict | None = Field(default=None, sa_column=Column(JSON))
     is_stale: bool = Field(default=False)
 
 
 class ObservableValue(SQLModel, table=True):
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     uuid: str = Field(default_factory=_new_obs_value_uuid, index=True)
     run_id: int = Field(foreign_key="run.id", index=True)
     observable_id: int = Field(foreign_key="observable.id", index=True)
-    scalar_value: Optional[float] = None
-    array_key: Optional[str] = None
-    resource_id: Optional[int] = Field(default=None, foreign_key="resource.id")
+    scalar_value: float | None = None
+    array_key: str | None = None
+    resource_id: int | None = Field(default=None, foreign_key="resource.id")
     recorded_at: datetime = Field(default_factory=_utcnow)
     is_stale: bool = Field(default=False)
 
 
 class NamedPlot(SQLModel, table=True):
     __tablename__ = "named_plot"
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     uuid: str = Field(default_factory=_new_named_plot_uuid, index=True)
     catalogue_id: int = Field(foreign_key="catalogue.id", index=True)
     name: str
@@ -191,43 +191,43 @@ class NamedPlot(SQLModel, table=True):
 
 class ImageSetMember(SQLModel, table=True):
     __tablename__ = "image_set_member"
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     uuid: str = Field(default_factory=_new_image_set_member_uuid, index=True)
     obs_value_id: int = Field(foreign_key="observablevalue.id", index=True)
     index: int
     resource_id: int = Field(foreign_key="resource.id")
-    label: Optional[str] = None
+    label: str | None = None
 
 
 class Resource(SQLModel, table=True):
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     uuid: str = Field(default_factory=_new_resource_uuid, index=True)
-    run_id: Optional[int] = Field(default=None, foreign_key="run.id", index=True)
+    run_id: int | None = Field(default=None, foreign_key="run.id", index=True)
     name: str
     resource_type: str
     file_hash: str = Field(index=True)
     rel_path: str
     file_size: int
-    mime_type: Optional[str] = None
+    mime_type: str | None = None
     metadata_: dict = Field(default_factory=dict, sa_column=Column(JSON, name="metadata"))
     created_at: datetime = Field(default_factory=_utcnow)
     # stored=True  → file lives in the content-addressed resource store (copied in)
     # stored=False → file is a reference to an external path (abs_path holds the location)
     stored: bool = Field(default=True)
-    abs_path: Optional[str] = None
+    abs_path: str | None = None
 
 
 class ArtifactEdge(SQLModel, table=True):
     __tablename__ = "artifact_edge"
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     uuid: str = Field(default_factory=_new_artifact_edge_uuid, index=True)
     parent_kind: ArtifactKind
     parent_id: int
     child_kind: ArtifactKind
     child_id: int
     relation: str
-    role: Optional[str] = None
-    name: Optional[str] = None
+    role: str | None = None
+    name: str | None = None
     created_at: datetime = Field(default_factory=_utcnow)
 
     __table_args__ = (
@@ -241,11 +241,11 @@ class ArtifactEdge(SQLModel, table=True):
 
 
 class Study(SQLModel, table=True):
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     uuid: str = Field(default_factory=_new_study_uuid, index=True)
     catalogue_id: int = Field(foreign_key="catalogue.id", index=True)
     name: str = Field(index=True)
-    description: Optional[str] = None
+    description: str | None = None
     tags: dict = Field(default_factory=dict, sa_column=Column(JSON))
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)
@@ -265,7 +265,7 @@ class ChatSession(SQLModel, table=True):
     bookmark them. messages_json stores the full transcript shape the
     frontend uses, including ToolEffect cards."""
     __tablename__ = "chat_session"
-    id: Optional[int] = Field(default=None, primary_key=True)
+    id: int | None = Field(default=None, primary_key=True)
     uuid: str = Field(default_factory=_new_chat_session_uuid, index=True)
     catalogue_id: int = Field(foreign_key="catalogue.id", index=True)
     name: str

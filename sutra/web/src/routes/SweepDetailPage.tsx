@@ -666,11 +666,25 @@ function VirtualizedRunsTable({
     }
   }, [sorted.length, focusedIdx]);
 
-  // Scroll the focused row into view (virtualizer handles overscan).
+  // Scroll the focused row into view. `align: "auto"` only scrolls when
+  // the row is fully out of viewport — leaves selection drifting off the
+  // edge as you hold j/k. We compute the viewport ourselves: when the
+  // focused index lands in the top or bottom row of the visible window,
+  // scroll one row in that direction.
   useEffect(() => {
     if (focusedIdx === null) return;
-    virtualizer.scrollToIndex(focusedIdx, { align: "auto" });
-  }, [focusedIdx, virtualizer]);
+    const el = scrollRef.current;
+    if (!el) return;
+    const rowH = estimateSize;
+    const firstFullyVisible = Math.ceil(el.scrollTop / rowH);
+    const visibleRows       = Math.floor(el.clientHeight / rowH);
+    const lastFullyVisible  = firstFullyVisible + visibleRows - 1;
+    if (focusedIdx <= firstFullyVisible) {
+      virtualizer.scrollToIndex(focusedIdx, { align: "start" });
+    } else if (focusedIdx >= lastFullyVisible) {
+      virtualizer.scrollToIndex(focusedIdx, { align: "end" });
+    }
+  }, [focusedIdx, virtualizer, estimateSize]);
 
   // Keyboard navigation — j/k row movement, Enter to open, G to bottom,
   // / to focus the search box, b to toggle bookmark on the focused row.

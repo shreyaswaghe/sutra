@@ -33,6 +33,3 @@ class EventBus:
                 q.put_nowait(event)
             except (asyncio.QueueFull, RuntimeError):
                 pass
-
-
-event_bus = EventBus()

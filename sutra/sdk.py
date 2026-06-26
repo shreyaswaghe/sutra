@@ -35,23 +35,17 @@ Frame = tuple[Any, str | None]
 
 
 class _TeeWriter:
-    """A write-through proxy that mirrors output to both the original stream and a BytesIO buffer.
-
-    Designed to replace sys.stdout / sys.stderr temporarily so that all output is
-    captured while still appearing on the terminal.
-    """
+    """A write-through proxy that mirrors output to both the original stream
+    and a BytesIO buffer. Used to replace sys.stdout / sys.stderr temporarily
+    so output is captured while still appearing on the terminal."""
 
     def __init__(self, original, buffer: "io.BytesIO") -> None:
-        import io as _io
         self._original = original
         self._buffer = buffer
 
     def write(self, data) -> int:
-        import io as _io
-        if isinstance(data, str):
-            encoded = data.encode(self.encoding or "utf-8", errors="replace")
-        else:
-            encoded = data
+        encoded = (data.encode(self.encoding or "utf-8", errors="replace")
+                   if isinstance(data, str) else data)
         self._buffer.write(encoded)
         return self._original.write(data)
 
@@ -59,16 +53,13 @@ class _TeeWriter:
         self._original.flush()
 
     def fileno(self):
-        import io as _io
-        raise _io.UnsupportedOperation("fileno")
+        # Make `<stream>.fileno()` callers (logging handlers, subprocess) fail
+        # cleanly rather than blow up later on a missing attribute.
+        raise OSError("TeeWriter has no fileno")
 
     @property
     def encoding(self):
         return getattr(self._original, "encoding", "utf-8")
-
-    def __getattr__(self, name):
-        # Forward any other attribute access to the wrapped stream
-        return getattr(self._original, name)
 
 
 def _capture_env() -> dict:

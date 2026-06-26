@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -72,14 +72,3 @@ class LLMConfig:
             cfg.api_key = api_key
 
         return cfg
-
-    def save(self, catalogue_root: Path) -> None:
-        cfg_file = catalogue_root / ".sutra" / "llm.json"
-        cfg_file.parent.mkdir(parents=True, exist_ok=True)
-        cfg_file.write_text(json.dumps({
-            "base_url":    self.base_url,
-            "model":       self.model,
-            "temperature": self.temperature,
-            "max_tokens":  self.max_tokens,
-            "num_ctx":     self.num_ctx,
-        }, indent=2))
