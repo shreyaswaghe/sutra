@@ -22,7 +22,7 @@ Sutra is aimed at maximizing **delight** in the process of data-crunching post-s
 ## Run the demo in 30 seconds
 
 ```bash
-git clone <repo-url> sutra && cd sutra
+git clone https://github.com/shreyaswaghe/sutra.git && cd sutra
 uv sync                                  # installs everything
 uv run sutra demo                        # populates 5 example sims + opens the UI
 ```
