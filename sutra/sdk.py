@@ -369,13 +369,24 @@ class Run:
             EDGE_CONTINUED_FROM,
         )
 
-    def extract_observables(self) -> None:
-        """Run all registered extractors against this run's attached resources."""
+    def extract_observables(self, force: bool = False) -> None:
+        """Run all registered extractors against this run's attached resources.
+
+        By default, skip per-extractor when the target observable already has
+        a value on this run — makes harvest idempotent over repeated calls.
+        Pass ``force=True`` to re-run every extractor (may produce duplicate
+        observable values; usually only useful after fixing an extractor).
+        """
         resources = self._store.list_resources_for_run(self._id)
         by_name = {r.name: r for r in resources}
         by_type: dict[str, list] = {}
         for r in resources:
             by_type.setdefault(r.resource_type, []).append(r)
+
+        existing_obs_ids: set[int] = (
+            set() if force else
+            {v.observable_id for v in self._store.list_values_for_run(self._id)}
+        )
 
         for ext in self._extractors:
             # Match resource by name first, then by resource_type
@@ -384,6 +395,10 @@ class Run:
             )
             if res is None:
                 continue
+            if not force:
+                obs = self._store.get_observable_by_name(self._sweep_id, ext.observable)
+                if obs is not None and obs.id in existing_obs_ids:
+                    continue
             file_path = self._resource_store.get_path(res.file_hash)
             if not file_path.exists():
                 continue
@@ -832,6 +847,22 @@ class Sweep:
         """All Run rows in this sweep."""
         return self._store.list_runs(self._id)
 
+    def dataframe(self) -> "pd.DataFrame":
+        """Scalar table for this sweep — one row per run.
+
+        Columns: ``run_uuid``, ``status``, every parameter, and every scalar
+        observable flattened by its declared name (e.g. ``result.Cd``).
+        Empty observables become NaN. Use this for production analysis
+        instead of the UI plot exports::
+
+            df = sweep.dataframe()
+            df.to_csv("results.csv", index=False)
+            df.to_parquet("results.parquet")
+        """
+        import pandas as pd
+        rows = self._store.list_scalar_values_for_sweep(self._id)
+        return pd.DataFrame(rows) if rows else pd.DataFrame()
+
     # ── Plots ─────────────────────────────────────────────────────────────
 
     def add_plot(
@@ -1156,12 +1187,14 @@ class Sweep:
     # ── Post-execution extraction ─────────────────────────────────────────
 
     def _collect_observable_values(
-        self, run_id: int
+        self, run_id: int, force: bool = False,
     ) -> list[tuple[str, Any]]:
         """Read resources and call extractor functions for one run.
 
         Pure compute — no writes to SQLite or HDF5. Safe to call from a
-        thread pool alongside other runs.
+        thread pool alongside other runs. By default, skip extractors
+        whose observable already has a value on this run (same idempotent
+        semantics as Run.extract_observables).
         """
         resources = self._store.list_resources_for_run(run_id)
         by_name = {r.name: r for r in resources}
@@ -1169,8 +1202,17 @@ class Sweep:
         for r in resources:
             by_type.setdefault(r.resource_type, []).append(r)
 
+        existing_obs_ids: set[int] = (
+            set() if force else
+            {v.observable_id for v in self._store.list_values_for_run(run_id)}
+        )
+
         results: list[tuple[str, Any]] = []
         for ext in self._extractors:
+            if not force:
+                obs = self._store.get_observable_by_name(self._id, ext.observable)
+                if obs is not None and obs.id in existing_obs_ids:
+                    continue
             res = by_name.get(ext.resource_name) or (
                 by_type.get(ext.resource_name, [None])[0]
             )
@@ -1201,12 +1243,27 @@ class Sweep:
             else (RunStatus.completed, RunStatus.submitted)
         runs = self._store.list_runs_by_status(self._id, *statuses)
 
+        # Map every registered extractor's observable name → observable_id so
+        # we can check per-observable population (vs the older per-run "has
+        # ANY value" check, which skipped runs that already had arrays/images
+        # recorded inline, leaving stdout-derived scalars permanently empty).
+        needed_obs_ids: set[int] = set()
+        for ext in self._extractors:
+            obs = self._store.get_observable_by_name(self._id, ext.observable)
+            if obs is not None:
+                needed_obs_ids.add(obs.id)
+
         eligible = []
         for db_run in runs:
-            if not force and self._store.list_values_for_run(db_run.id):
-                continue
             if not self._store.list_resources_for_run(db_run.id):
                 continue
+            if not force and needed_obs_ids:
+                existing = {
+                    v.observable_id
+                    for v in self._store.list_values_for_run(db_run.id)
+                }
+                if needed_obs_ids <= existing:
+                    continue   # every extractor's target already populated
             eligible.append(db_run)
 
         if not eligible:
@@ -1218,7 +1275,7 @@ class Sweep:
                     db_run.id, self._id, self._store, self._array_store,
                     self._resource_store, self._extractors,
                 )
-                run_obj.extract_observables()
+                run_obj.extract_observables(force=force)
                 self._store.update_run_status(db_run.id, RunStatus.harvested)
             return len(eligible)
 
@@ -1227,7 +1284,7 @@ class Sweep:
         future_to_run = {}
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for db_run in eligible:
-                f = pool.submit(self._collect_observable_values, db_run.id)
+                f = pool.submit(self._collect_observable_values, db_run.id, force)
                 future_to_run[f] = db_run
 
         processed = 0
@@ -1318,6 +1375,38 @@ class Catalogue:
         for sw in self._store.list_sweeps(self._id):
             out.extend(self._store.list_runs(sw.id))
         return out
+
+    def dataframe(self, sweep: "str | int | Sweep | None" = None) -> "pd.DataFrame":
+        """Scalar table across the catalogue, optionally scoped to one sweep.
+
+        Pass a sweep UUID, integer id, or Sweep object to narrow; omit for
+        the catalogue-wide union (NaN where a column is absent from a
+        sweep's schema).
+
+            df = cat.dataframe()
+            df = cat.dataframe(sweep_uuid)
+            df = cat.dataframe(sweep_id)
+            df.to_csv("results.csv", index=False)
+        """
+        import pandas as pd
+        if sweep is None:
+            frames = [
+                pd.DataFrame(self._store.list_scalar_values_for_sweep(sw.id) or [])
+                for sw in self._store.list_sweeps(self._id)
+            ]
+            frames = [f for f in frames if not f.empty]
+            return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+        if isinstance(sweep, Sweep):
+            sweep_id = sweep.id
+        elif isinstance(sweep, str):
+            row = self._store.get_sweep_by_uuid(sweep)
+            if row is None:
+                raise ValueError(f"Sweep {sweep!r} not found")
+            sweep_id = row.id
+        else:
+            sweep_id = int(sweep)
+        rows = self._store.list_scalar_values_for_sweep(sweep_id)
+        return pd.DataFrame(rows) if rows else pd.DataFrame()
 
     def add_plot(
         self, name: str, *,
