@@ -5,6 +5,7 @@ import { RouterProvider, createRouter } from "@tanstack/react-router";
 
 import { routeTree } from "@/router";
 import { subscribeBroadcasts } from "@/lib/broadcast";
+import { RouteError } from "@/components/RouteError";
 import "@/index.css";
 
 const queryClient = new QueryClient({
@@ -24,6 +25,13 @@ const router = createRouter({
   routeTree,
   context: { queryClient },
   defaultPreload: "intent",
+  // Loader / render failures get our own UI instead of the "Something
+  // went wrong / Hide Error" default. Surfaces a "back to sweeps" exit
+  // so users never get marooned on a 404.
+  defaultErrorComponent: RouteError,
+  defaultNotFoundComponent: () => (
+    <RouteError error={new Error("Not found")} />
+  ),
 });
 
 declare module "@tanstack/react-router" {
