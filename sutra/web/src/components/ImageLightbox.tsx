@@ -81,7 +81,8 @@ export function ImageLightbox({
             <img
               src={`/api/resources/${resourceUuid}/download`}
               alt=""
-              className="max-w-full max-h-[70vh] object-contain"
+              draggable={false}
+              className="max-w-full max-h-[70vh] object-contain select-none"
             />
           ) : (
             <div className="text-ink-fade italic">(no image)</div>

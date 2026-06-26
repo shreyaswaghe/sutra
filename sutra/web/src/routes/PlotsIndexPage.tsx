@@ -7,12 +7,14 @@ import type { PlotConfig } from "@/lib/plot";
 import { api, type NamedPlot } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { PlotThumb } from "@/components/PlotThumb";
+import { useDialog } from "@/lib/dialog";
 
 export function PlotsIndexPage() {
   const { data, isLoading, error } = useNamedPlots();
   const summary = useCatalogueSummary();
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const dialog = useDialog();
   const [creating, setCreating] = useState(false);
 
   // All hooks before any early return — React's rules-of-hooks.
@@ -40,7 +42,7 @@ export function PlotsIndexPage() {
       qc.invalidateQueries({ queryKey: ["named-plots"] });
       navigate({ to: "/plots/$plotId", params: { plotId: created.uuid } });
     } catch (e) {
-      window.alert(`Could not create plot: ${e}`);
+      await dialog.alert(`Could not create plot: ${e}`, { tone: "danger" });
     } finally {
       setCreating(false);
     }
@@ -51,7 +53,8 @@ export function PlotsIndexPage() {
     const sweeps = summary.data?.sweeps ?? [];
     const catalogueId = summary.data?.catalogue.id;
     if (sweeps.length === 0 || !catalogueId) {
-      window.alert("Add a sweep to the catalogue before creating a plot.");
+      await dialog.alert("Add a sweep to the catalogue before creating a plot.",
+                         { tone: "warn" });
       return;
     }
     setCreating(true);
@@ -94,7 +97,7 @@ export function PlotsIndexPage() {
       qc.invalidateQueries({ queryKey: ["named-plots"] });
       navigate({ to: "/plots/$plotId", params: { plotId: created.uuid } });
     } catch (e) {
-      window.alert(`Could not create plot: ${e}`);
+      await dialog.alert(`Could not create plot: ${e}`, { tone: "danger" });
     } finally {
       setCreating(false);
     }

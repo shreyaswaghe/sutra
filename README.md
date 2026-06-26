@@ -1,7 +1,8 @@
 # Sutra
 
-**A workbook for computational experiments aiming to maximize** *delight*. Wrap your simulation in
-Sutra and you get:
+Sutra, as in *essence*.
+
+Wrap your simulation in Sutra and you get:
 
 - a database of every run you ever did, with the params, scalars, arrays,
   and output files attached
@@ -13,6 +14,8 @@ Sutra and you get:
 If you've ever written `for re in [1e4, 1e5, 1e6]: solve(re)` and then
 spent an hour figuring out which CSV in `~/scratch/` had which result —
 Sutra is for that.
+
+Sutra is aimed at maximizing **delight** in the process of data-crunching post-simulation.
 
 ---
 

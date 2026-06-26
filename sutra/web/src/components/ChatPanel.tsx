@@ -10,6 +10,7 @@ import { streamChat, type UiAction } from "@/lib/chatStream";
 import { broadcastInvalidate } from "@/lib/broadcast";
 import { MentionPopup, type MentionCandidate } from "@/components/MentionPopup";
 import { cn } from "@/lib/utils";
+import { useDialog } from "@/lib/dialog";
 import "katex/dist/katex.min.css";
 
 /**
@@ -378,15 +379,21 @@ export function ChatPanel({
     qc.invalidateQueries({ queryKey: ["chat-sessions"] });
   }, [qc]);
 
-  const newChat = useCallback(() => {
-    if (msgs.length > 0 && !window.confirm("Start a new chat? Unsaved messages will be lost.")) return;
+  const dialog = useDialog();
+
+  const newChat = useCallback(async () => {
+    if (msgs.length > 0 && !await dialog.confirm(
+      "Start a new chat? Unsaved messages will be lost.",
+      { okLabel: "New chat" }
+    )) return;
     setMsgs([]);
     setSessionUuid(null);
     setSessionName(null);
-  }, [msgs.length]);
+  }, [msgs.length, dialog]);
 
   const saveAs = useCallback(async () => {
-    const name = window.prompt("Name this session:", sessionName ?? "Untitled");
+    const name = await dialog.prompt("Name this session:",
+                                     { default: sessionName ?? "Untitled" });
     if (!name) return;
     try {
       const created = await api.createChatSession({ name, messages: msgs });
@@ -394,26 +401,30 @@ export function ChatPanel({
       setSessionName(created.name);
       refreshSessions();
     } catch (e) {
-      window.alert(`Could not save session: ${e}`);
+      await dialog.alert(`Could not save session: ${e}`, { tone: "danger" });
     }
-  }, [msgs, sessionName, refreshSessions]);
+  }, [msgs, sessionName, refreshSessions, dialog]);
 
   const renameSession = useCallback(async () => {
     if (!sessionUuid) return;
-    const next = window.prompt("Rename session:", sessionName ?? "");
+    const next = await dialog.prompt("Rename session:",
+                                     { default: sessionName ?? "" });
     if (!next || next === sessionName) return;
     try {
       await api.updateChatSession(sessionUuid, { name: next });
       setSessionName(next);
       refreshSessions();
     } catch (e) {
-      window.alert(`Rename failed: ${e}`);
+      await dialog.alert(`Rename failed: ${e}`, { tone: "danger" });
     }
-  }, [sessionUuid, sessionName, refreshSessions]);
+  }, [sessionUuid, sessionName, refreshSessions, dialog]);
 
   const deleteSession = useCallback(async () => {
     if (!sessionUuid) return;
-    if (!window.confirm(`Delete session "${sessionName ?? sessionUuid}"?`)) return;
+    if (!await dialog.confirm(
+      `Delete session "${sessionName ?? sessionUuid}"?`,
+      { tone: "danger", okLabel: "Delete" }
+    )) return;
     try {
       await api.deleteChatSession(sessionUuid);
       setSessionUuid(null);
@@ -421,22 +432,25 @@ export function ChatPanel({
       setMsgs([]);
       refreshSessions();
     } catch (e) {
-      window.alert(`Delete failed: ${e}`);
+      await dialog.alert(`Delete failed: ${e}`, { tone: "danger" });
     }
-  }, [sessionUuid, sessionName, refreshSessions]);
+  }, [sessionUuid, sessionName, refreshSessions, dialog]);
 
   const loadSession = useCallback(async (uuid: string) => {
     if (msgs.length > 0 && !sessionUuid &&
-        !window.confirm("Load another session? Unsaved messages will be lost.")) return;
+        !await dialog.confirm(
+          "Load another session? Unsaved messages will be lost.",
+          { okLabel: "Load" }
+        )) return;
     try {
       const sess = await api.getChatSession(uuid);
       setMsgs(sess.messages as Msg[]);
       setSessionUuid(sess.uuid);
       setSessionName(sess.name);
     } catch (e) {
-      window.alert(`Load failed: ${e}`);
+      await dialog.alert(`Load failed: ${e}`, { tone: "danger" });
     }
-  }, [msgs.length, sessionUuid]);
+  }, [msgs.length, sessionUuid, dialog]);
 
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -549,7 +563,7 @@ export function ChatPanel({
       <div ref={scrollerRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0">
         {msgs.length === 0 && (
           <div className="mono text-[11.5px] text-ink-fade italic">
-            Try: "plot Cd vs Re for this sweep, log x" or "filter to failed runs".
+            Try: "describe the highest-impact observable", "plot the main result vs the swept parameter, log x", or "filter to failed runs".
           </div>
         )}
         {msgs.map((m, i) => (

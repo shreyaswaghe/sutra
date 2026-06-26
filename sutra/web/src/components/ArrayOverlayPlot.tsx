@@ -26,6 +26,7 @@ import { useTheme } from "@/lib/theme";
 import { useSweepArrays } from "@/lib/queries";
 import { api, type Observable, type SweepArrayBatch } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useDialog } from "@/lib/dialog";
 
 const Plot = createPlotComponent(Plotly);
 
@@ -424,6 +425,7 @@ function SaveAsNamedPlot({
   yLog: boolean;
 }) {
   const navigate = useNavigate();
+  const dialog = useDialog();
   const [busy, setBusy] = useState(false);
 
   const onSave = async () => {
@@ -447,7 +449,7 @@ function SaveAsNamedPlot({
         params: { plotId: created.uuid },
       });
     } catch (e) {
-      window.alert(`Could not promote: ${e}`);
+      await dialog.alert(`Could not promote: ${e}`, { tone: "danger" });
     } finally {
       setBusy(false);
     }

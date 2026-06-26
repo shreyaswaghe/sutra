@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useDialog } from "@/lib/dialog";
 
 const CodeMirror = lazy(() =>
   import("@uiw/react-codemirror").then((m) => ({ default: m.default })),
@@ -222,7 +223,7 @@ ax.set_xlabel("x"); ax.set_ylabel("y")
 const STARTER_SNIPPET = `# df: one row per run in scope. Columns:
 #   run_uuid, status, sweep_uuid, sweep_name, bookmarked, is_stale,
 #   started_at, completed_at, notes, plus every parameter and scalar
-#   observable flattened (e.g. "Re", "result.Cd").
+#   observable flattened (e.g. parameter "alpha", scalar "result.energy").
 #
 # load_array(name): (n_runs, T) ndarray for array_1d/2d observables.
 # fig, ax pre-created at the configured figsize + dpi.
@@ -588,19 +589,23 @@ function PromoteButton({
     return [...set][0] ?? null;
   }, [sweepUuids, schema]);
   const [busy, setBusy] = useState(false);
+  const dialog = useDialog();
 
   const onClick = async () => {
     if (!targetSweep) {
-      window.alert("Pick a single sweep in the scope before promoting.");
+      await dialog.alert("Pick a single sweep in the scope before promoting.",
+                         { tone: "warn" });
       return;
     }
-    if (dirty &&
-        !window.confirm("Unsaved edits — promote uses the LAST SAVED source. Continue anyway?")) {
+    if (dirty && !await dialog.confirm(
+      "Unsaved edits — promote uses the LAST SAVED source. Continue anyway?",
+      { tone: "warn", okLabel: "Promote" }
+    )) {
       return;
     }
-    const name = window.prompt(
+    const name = await dialog.prompt(
       "Name the per-run image observable:",
-      "result.attractor",
+      { placeholder: "result.snapshot" },
     );
     if (!name) return;
     setBusy(true);
@@ -610,13 +615,13 @@ function PromoteButton({
         observable_name: name,
         description: "Promoted from per-run code_plot",
       });
-      window.alert(
+      await dialog.alert(
         `Promoted to ${result.observable_name} — `
         + `${result.rendered} rendered, ${result.failed} failed.`,
       );
       qc.invalidateQueries({ queryKey: ["sweep"] });
     } catch (e) {
-      window.alert(`Promote failed: ${e}`);
+      await dialog.alert(`Promote failed: ${e}`, { tone: "danger" });
     } finally {
       setBusy(false);
     }

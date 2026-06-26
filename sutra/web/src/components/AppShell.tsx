@@ -7,10 +7,12 @@ import { CommandPalette } from "@/components/CommandPalette";
 import { Cheatsheet } from "@/components/Cheatsheet";
 import { LeftPane } from "@/components/LeftPane";
 import { useSplitter } from "@/lib/useSplitter";
+import { fmtShortcut, MOD_KEY } from "@/lib/platform";
+import { DialogProvider } from "@/lib/dialog";
 
 // ChatPanel pulls in markdown + katex + codemirror autocomplete — heavy.
-// Defer it until the user actually opens the panel (⌘-J) so the home
-// page bundle stays small.
+// Defer it until the user actually opens the panel so the home page
+// bundle stays small.
 const ChatPanel = lazy(() =>
   import("@/components/ChatPanel").then((m) => ({ default: m.ChatPanel })),
 );
@@ -71,37 +73,39 @@ export function AppShell({ children }: { children: ReactNode }) {
   const leftWidth = split.collapsed ? 36 : split.width;
 
   return (
-    <div className="min-h-screen flex flex-col bg-paper text-ink">
-      <TopBar onToggleChat={() => setChatOpen((v) => !v)} chatOpen={chatOpen} />
-      <div className="flex-1 flex min-h-0">
-        <aside
-          style={{ width: leftWidth }}
-          className="shrink-0 flex flex-col"
-        >
-          <LeftPane collapsed={split.collapsed} />
-        </aside>
-        {/* 4-px drag handle that widens on hover. Cursor changes via
-            the global style flip in useSplitter while dragging. */}
-        <div
-          {...split.handleProps}
-          onDoubleClick={split.toggle}
-          className="w-1 shrink-0 cursor-col-resize bg-rule hover:bg-accent transition-colors"
-          title={split.collapsed ? "Drag to expand · ⌘B to toggle"
-                                 : "Drag to resize · double-click or ⌘B to collapse"}
-        />
-        <main className="flex-1 min-w-0 overflow-x-auto">
-          <div className="px-6 py-6">{children}</div>
-        </main>
+    <DialogProvider>
+      <div className="min-h-screen flex flex-col bg-paper text-ink">
+        <TopBar onToggleChat={() => setChatOpen((v) => !v)} chatOpen={chatOpen} />
+        <div className="flex-1 flex min-h-0">
+          <aside
+            style={{ width: leftWidth }}
+            className="shrink-0 flex flex-col"
+          >
+            <LeftPane collapsed={split.collapsed} />
+          </aside>
+          {/* 4-px drag handle that widens on hover. Cursor changes via
+              the global style flip in useSplitter while dragging. */}
+          <div
+            {...split.handleProps}
+            onDoubleClick={split.toggle}
+            className="w-1 shrink-0 cursor-col-resize bg-rule hover:bg-accent transition-colors"
+            title={split.collapsed ? `Drag to expand · ${fmtShortcut("b")} to toggle`
+                                   : `Drag to resize · double-click or ${fmtShortcut("b")} to collapse`}
+          />
+          <main className="flex-1 min-w-0 overflow-x-auto">
+            <div className="px-6 py-6">{children}</div>
+          </main>
+        </div>
+        <Footer onShowCheatsheet={() => setSheetOpen(true)} />
+        <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+        <Cheatsheet     open={sheetOpen}   onClose={() => setSheetOpen(false)} />
+        {chatOpen && (
+          <Suspense fallback={null}>
+            <ChatPanel open={chatOpen} onClose={() => setChatOpen(false)} />
+          </Suspense>
+        )}
       </div>
-      <Footer onShowCheatsheet={() => setSheetOpen(true)} />
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
-      <Cheatsheet     open={sheetOpen}   onClose={() => setSheetOpen(false)} />
-      {chatOpen && (
-        <Suspense fallback={null}>
-          <ChatPanel open={chatOpen} onClose={() => setChatOpen(false)} />
-        </Suspense>
-      )}
-    </div>
+    </DialogProvider>
   );
 }
 
@@ -158,7 +162,7 @@ function TopBar({
           <button
             type="button"
             onClick={onToggleChat}
-            title="Toggle the assistant (⌘-J)"
+            title={`Toggle the assistant (${fmtShortcut("j")})`}
             className={cn(
               "mono text-[10.5px] uppercase tracking-wider border h-7 px-2 inline-flex items-center leading-none transition-colors",
               chatOpen
@@ -167,7 +171,7 @@ function TopBar({
             )}
           >
             assistant
-            <span className="ml-1.5 text-ink-fade/70 normal-case">⌘J</span>
+            <span className="ml-1.5 text-ink-fade/70 normal-case">{MOD_KEY}J</span>
           </button>
           <span className="mono text-[11px] text-ink-fade">
             {summary.isLoading ? "···" : `n=${summary.data?.sweeps.length ?? 0}`}

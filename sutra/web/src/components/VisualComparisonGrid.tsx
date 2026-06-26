@@ -401,7 +401,8 @@ function Cell({
       <img
         src={`/api/resources/${resourceUuid}/download`}
         alt=""
-        className="h-full w-full object-contain"
+        draggable={false}
+        className="h-full w-full object-contain select-none"
         loading="lazy"
       />
       {nMatches > 1 && (
@@ -620,8 +621,9 @@ function FrameScrubber({
               <img
                 src={f.resource_uuid ? `/api/resources/${f.resource_uuid}/download` : ""}
                 alt=""
+                draggable={false}
                 className={cn(
-                  "block h-12 w-16 object-contain bg-paper transition-opacity",
+                  "block h-12 w-16 object-contain bg-paper transition-opacity select-none",
                   i === idx ? "opacity-100" : "opacity-60 hover:opacity-100",
                 )}
                 loading="lazy"

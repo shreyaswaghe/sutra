@@ -496,7 +496,7 @@ function FilterInput({
             "Filter syntax:\n" +
             "  key OP value, comma-separated for AND\n" +
             "  OP ∈ { > >= < <= == != }\n" +
-            "  Examples:  Re > 1e5,  aoa == 0,  result.Cd < 0.05\n" +
+            "  Examples:  alpha > 0.5,  seed == 1,  result.energy < 0.05\n" +
             "  Bare words fall back to substring match (try: completed, failed)"
           }
         />

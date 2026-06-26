@@ -537,13 +537,14 @@ function VisualsList({ visuals }: { visuals: RunValue[] }) {
             <button
               type="button"
               onClick={() => openSingle(v)}
-              className="block bg-transparent border-0 p-0 cursor-zoom-in"
+              className="block bg-transparent border-0 p-0 cursor-zoom-in select-none"
               title="Click to enlarge"
             >
               <img
                 src={`/api/resources/${v.resource_uuid}/download`}
                 alt={v.observable_name}
-                className="max-w-md border border-rule"
+                draggable={false}
+                className="max-w-md border border-rule select-none"
               />
             </button>
           )}
@@ -595,13 +596,14 @@ function ImageSetStrip({
               <button
                 type="button"
                 onClick={() => onOpen(i)}
-                className="block bg-transparent border-0 p-0 cursor-zoom-in"
+                className="block bg-transparent border-0 p-0 cursor-zoom-in select-none"
                 title="Click to enlarge"
               >
                 <img
                   src={`/api/resources/${m.resource_uuid}/download`}
                   alt={m.label ?? `frame ${m.index}`}
-                  className="block h-32 border border-rule"
+                  draggable={false}
+                  className="block h-32 border border-rule select-none"
                 />
               </button>
             )}

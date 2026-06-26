@@ -686,7 +686,7 @@ export interface FilterParseResult {
 
 /**
  * Parse a filter query. Structured form is comma-separated comparisons:
- *   Re > 1e5, aoa == 0, result.Cd < 0.05
+ *   alpha > 0.5, seed == 1, result.energy < 0.05
  * Bare tokens with no operator fall through to a substring match across the
  * whole run row. Operators: > >= < <= == != = (= is alias for ==).
  */

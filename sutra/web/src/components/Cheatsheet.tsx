@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { fmtShortcut, MOD_KEY } from "@/lib/platform";
 
 type Row =
   | { section: string }
@@ -6,15 +7,15 @@ type Row =
 
 const ROWS: Row[] = [
   { section: "Global" },
-  { keys: "⌘ K",    desc: "Quick jump (sweep, run, plot, resource)" },
-  { keys: "⌘ J",    desc: "Toggle assistant panel" },
-  { keys: "⌘ B",    desc: "Toggle left pane" },
-  { keys: "?",      desc: "Show this cheatsheet" },
-  { keys: "Esc",    desc: "Close overlay / popup" },
+  { keys: fmtShortcut("k"), desc: "Quick jump (sweep, run, plot, resource)" },
+  { keys: fmtShortcut("j"), desc: "Toggle assistant panel" },
+  { keys: fmtShortcut("b"), desc: "Toggle left pane" },
+  { keys: "?",              desc: "Show this cheatsheet" },
+  { keys: "Esc",            desc: "Close overlay / popup" },
   { section: "Code-plot editor" },
-  { keys: "⌘ ↵",    desc: "Run preview" },
-  { keys: "⌘ S",    desc: "Save" },
-  { keys: "Tab",    desc: "Autocomplete · accept · indent" },
+  { keys: `${MOD_KEY} ↵`,   desc: "Run preview" },
+  { keys: fmtShortcut("s"), desc: "Save" },
+  { keys: "Tab",            desc: "Autocomplete · accept · indent" },
 ];
 
 export function Cheatsheet({

@@ -3,6 +3,7 @@ import { lazy, Suspense, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNamedPlot } from "@/lib/queries";
 import { CopyButton } from "@/components/CopyButton";
+import { useDialog } from "@/lib/dialog";
 import { buildColumnOptions, type PlotConfig } from "@/lib/plot";
 import { api, type NamedPlotDetail } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -23,6 +24,7 @@ export function PlotDetailPage() {
   const search = useSearch({ from: "/plots/$plotId" });
   const qc = useQueryClient();
   const navigate = useNavigate({ from: "/plots/$plotId" });
+  const dialog = useDialog();
   const { data, isLoading, error } = useNamedPlot(plotId);
 
   // Ghost overlay — decoded from URL on every render so reloads and
@@ -126,7 +128,8 @@ export function PlotDetailPage() {
 
   async function onDelete() {
     if (!data) return;
-    if (!window.confirm(`Delete named plot "${data.name}"?`)) return;
+    if (!await dialog.confirm(`Delete named plot "${data.name}"?`,
+                              { tone: "danger", okLabel: "Delete" })) return;
     try {
       await api.deleteNamedPlot(plotId);
       qc.invalidateQueries({ queryKey: ["named-plots"] });
@@ -145,7 +148,7 @@ export function PlotDetailPage() {
       qc.invalidateQueries({ queryKey: ["named-plots"] });
       qc.invalidateQueries({ queryKey: ["named-plots", plotId] });
     } catch (e) {
-      window.alert(`Could not update plot: ${e}`);
+      await dialog.alert(`Could not update plot: ${e}`, { tone: "danger" });
     }
   }
 
@@ -188,14 +191,15 @@ export function PlotDetailPage() {
             className="serif text-[1.7rem] leading-none tracking-tight font-semibold text-ink hover:text-accent cursor-text transition-colors"
             title="Click to rename"
             onClick={async () => {
-              const next = window.prompt("Rename plot:", data.name);
+              const next = await dialog.prompt("Rename plot:",
+                                                { default: data.name });
               if (!next || next === data.name) return;
               try {
                 await api.updateNamedPlot(plotId, { name: next });
                 qc.invalidateQueries({ queryKey: ["named-plots", plotId] });
                 qc.invalidateQueries({ queryKey: ["named-plots"] });
               } catch (e) {
-                window.alert(`Rename failed: ${e}`);
+                await dialog.alert(`Rename failed: ${e}`, { tone: "danger" });
               }
             }}
           >
